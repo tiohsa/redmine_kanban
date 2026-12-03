@@ -1,0 +1,328 @@
+{
+  "src/application/board/asyncFreshness.ts": {
+    "comment:112f5fa9cd2460f9": 1,
+    "comment:205c3f4c5c6de704": 1,
+    "comment:22390c0d0421659d": 1,
+    "comment:2f58e159fd35bdcc": 1,
+    "comment:7c410b58995fbe10": 1,
+    "comment:94b6dfa4a6d3397a": 1,
+    "comment:e636847dfc213274": 1
+  },
+  "src/application/board/useBoardActions.ts": {
+    "comment:3a85ca432c8b6b86": 1,
+    "comment:9814ee8944e4d593": 1,
+    "comment:ebce3c6a7a15a0b5": 1
+  },
+  "src/application/board/useBoardSnapshot.ts": {
+    "comment:0044c533d745c705": 1,
+    "comment:fc29c6216e13e46b": 1,
+    "effect:b6e70b1b405eb573": 6,
+    "timer:482ce269da704faa": 1,
+    "timer:5117e5d6d4bf6fff": 1
+  },
+  "src/application/board/useIssueMutation.ts": {
+    "comment:00c9595527750f0b": 1,
+    "comment:0d99514eaa55698f": 1,
+    "comment:0edf1b9010937c02": 1,
+    "comment:1d27de9d925036eb": 1,
+    "comment:4be387009e99af39": 1,
+    "comment:866932eeacf12bf4": 1,
+    "comment:ad5a45634ac58f73": 1,
+    "comment:e527233425e9ed02": 1,
+    "comment:ea5380a1d74f8e36": 1,
+    "comment:f21244a4ba7bd0eb": 1,
+    "comment:fa6d0e8299e15e4c": 1,
+    "timer:482ce269da704faa": 1
+  },
+  "src/application/board/useMutationReconciler.ts": {
+    "comment:4248e00926615a42": 1,
+    "comment:57fea5a544cec906": 1,
+    "comment:62e11b2c0caf08c5": 1,
+    "comment:d5afaf40af78941e": 1,
+    "comment:d75c3086d64b2690": 1,
+    "comment:dbedf98816fdf1f8": 1,
+    "comment:fd5e754d4ebcf043": 1,
+    "effect:b6e70b1b405eb573": 1
+  },
+  "src/application/savedViews/useSavedViews.ts": {
+    "effect:b6e70b1b405eb573": 1
+  },
+  "src/application/view/useKanbanPreferences.ts": {
+    "comment:a2f0bd14c1b9b3a9": 1,
+    "effect:b6e70b1b405eb573": 18,
+    "effect:f809da716dd5e0b8": 2
+  },
+  "src/application/view/useLocalDateAnchor.ts": {
+    "comment:527ff260419ed700": 1,
+    "effect:b6e70b1b405eb573": 1,
+    "timer:02b9f5e8285a97d2": 2,
+    "timer:e5a1f7170818e652": 2
+  },
+  "src/infrastructure/api/boardSnapshot.ts": {
+    "comment:2246a30f95ba8429": 1,
+    "comment:2e6ab3a4ab256bda": 1,
+    "comment:d7e274aef7acf3eb": 1,
+    "comment:f6683c49e2b9218b": 1,
+    "comment:ff61717091186e56": 1
+  },
+  "src/infrastructure/storage/bulkIdempotency.ts": {
+    "comment:101e70b497779eea": 3
+  },
+  "src/infrastructure/storage/preferencesRepository.ts": {
+    "comment:ccabd7834d47ed32": 3
+  },
+  "src/infrastructure/storage/savedViewsRepository.ts": {
+    "comment:11e946094d6caf92": 1,
+    "comment:c92e7a8b3ac86686": 1,
+    "comment:dc9a274437465d81": 1
+  },
+  "src/infrastructure/storage/scopedStorage.ts": {
+    "comment:0dbd08d25f5f6267": 1,
+    "comment:32097328503c87fc": 1
+  },
+  "src/main.tsx": {
+    "comment:a75e1b3ea3cee6d9": 1
+  },
+  "src/model/board/selectors.ts": {
+    "comment:39d168ae0f76b9c2": 1
+  },
+  "src/model/board/types.ts": {
+    "comment:74970360acdb94f6": 1
+  },
+  "src/model/view/savedViews.ts": {
+    "comment:aad4aa73261a4e2d": 1
+  },
+  "src/ui/App.tsx": {
+    "comment:f3149703c3595c25": 1,
+    "effect:b6e70b1b405eb573": 1,
+    "effect:f809da716dd5e0b8": 1,
+    "layer:14496ac08b97df81": 1,
+    "layer:2e0fe2f62e06df77": 1
+  },
+  "src/ui/BulkSubtaskEditor.tsx": {
+    "effect:b6e70b1b405eb573": 2,
+    "timer:f3c62955378bb8e8": 2
+  },
+  "src/ui/HelpDialog.tsx": {
+    "effect:b6e70b1b405eb573": 1
+  },
+  "src/ui/IframeEditDialog.tsx": {
+    "comment:1b8ce6d562e6a202": 1,
+    "comment:2d88b561bc3aa2c8": 1,
+    "comment:5ed293c0d078507f": 1,
+    "comment:606e81bb2d93c9df": 1,
+    "comment:782c59b48774ef7d": 1,
+    "comment:83756d36e89429d6": 1,
+    "comment:89b43133da4e0439": 1,
+    "comment:98c0c7007ebbb6d2": 1,
+    "comment:c4844acaad819d15": 1,
+    "comment:c7c30b94085a61f5": 1,
+    "comment:e286577d4af6c2a5": 1,
+    "comment:fa357c5882115666": 1,
+    "effect:b6e70b1b405eb573": 8,
+    "timer:e5a1f7170818e652": 1,
+    "timer:f3c62955378bb8e8": 1
+  },
+  "src/ui/KanbanIssueModal.tsx": {
+    "effect:b6e70b1b405eb573": 2
+  },
+  "src/ui/KanbanPopupHost.tsx": {
+    "effect:b6e70b1b405eb573": 2,
+    "timer:482ce269da704faa": 2,
+    "timer:5117e5d6d4bf6fff": 2
+  },
+  "src/ui/KanbanPopups.tsx": {
+    "comment:0041e3809146277e": 1,
+    "comment:1cba93278cb5b81d": 1,
+    "comment:3abc7f9eae94e987": 1,
+    "comment:5619d973844c45f1": 1,
+    "comment:73652432651b06e0": 1,
+    "comment:9e411378f5945983": 1,
+    "comment:ce4e3a246396a7b3": 1,
+    "comment:d6838afd925246e7": 1,
+    "comment:df99113494e7d939": 1,
+    "comment:f0def476076e2dad": 1,
+    "effect:b6e70b1b405eb573": 5,
+    "effect:f809da716dd5e0b8": 2,
+    "timer:482ce269da704faa": 4,
+    "timer:5117e5d6d4bf6fff": 3,
+    "timer:a7cf35924fb4ac71": 2,
+    "timer:f3c62955378bb8e8": 2
+  },
+  "src/ui/board/BoardLayout.ts": {
+    "comment:04b0a08818e2ea58": 1,
+    "comment:359c91af60cfac1d": 1,
+    "comment:5439568af9e1444c": 1,
+    "comment:85c9ca394daa807a": 1,
+    "comment:edef4c7faeed01d9": 1,
+    "comment:f0884e8202da6d48": 1
+  },
+  "src/ui/board/CanvasBoard.tsx": {
+    "comment:11e2c13001f39193": 1,
+    "comment:13d3ba1fcc01e16f": 1,
+    "comment:3fee01ae549cd176": 1,
+    "comment:4a2f18b3500d2088": 1,
+    "comment:65fdc6d65ac47b1c": 1,
+    "comment:a4f2e5395885e766": 1,
+    "comment:d0b2e0bd9d83c8be": 1,
+    "effect:b6e70b1b405eb573": 11,
+    "effect:f809da716dd5e0b8": 1,
+    "timer:19a23a346c4e3567": 1,
+    "timer:482ce269da704faa": 1,
+    "timer:5117e5d6d4bf6fff": 3,
+    "timer:9b29d1331842e650": 1
+  },
+  "src/ui/board/CanvasDrawing.ts": {
+    "comment:00850086cae66c9e": 1,
+    "comment:0323eaaefb6cbe22": 1,
+    "comment:0a101fc4b1b896f0": 1,
+    "comment:0a2ba485b494185b": 1,
+    "comment:0d8b2df1ae742e01": 2,
+    "comment:116e174f15175a3a": 1,
+    "comment:172f1aa3487fbef6": 1,
+    "comment:210d5be44049a0cf": 1,
+    "comment:221c5857ee64ebe4": 1,
+    "comment:23b5a2dccfbed7d7": 1,
+    "comment:2737c3d4760bfd91": 1,
+    "comment:2e87a4584c9f812d": 2,
+    "comment:32d7051c67701e7f": 2,
+    "comment:35838815c72ddb17": 1,
+    "comment:37748202525155d1": 1,
+    "comment:382dc05cfbc0fb30": 1,
+    "comment:3a66e6bac862611a": 1,
+    "comment:3aa35f951ecb7671": 1,
+    "comment:3b0f0208f3a728f0": 2,
+    "comment:3f5ff24a6961f232": 1,
+    "comment:43c831e59ccadbfd": 1,
+    "comment:47a74f896d575f07": 1,
+    "comment:4a46c33ad3f19035": 1,
+    "comment:4f213f0064afe367": 1,
+    "comment:4fc62f472990f0e2": 1,
+    "comment:50db5ca5ea64831d": 1,
+    "comment:522364be457232b7": 1,
+    "comment:5343998cf2d5f4cb": 1,
+    "comment:57db5137ff7994db": 1,
+    "comment:58f201c36ea3a491": 1,
+    "comment:60bb2b7044c174b4": 1,
+    "comment:63e22afac006e962": 1,
+    "comment:648dd521fcefb0ce": 1,
+    "comment:695085ad0ed5ed27": 1,
+    "comment:6b70279a4024ac9f": 1,
+    "comment:6ef5fc8731f87976": 1,
+    "comment:6fc8b72cdcacd66a": 1,
+    "comment:7039fcc037534d0f": 1,
+    "comment:72efdfcb9ca7690e": 1,
+    "comment:7d54a9c0b204e8be": 1,
+    "comment:84f103858e8bc633": 1,
+    "comment:87bb7b0513158ab3": 1,
+    "comment:976b612ff0db2382": 1,
+    "comment:9831f6d87d296642": 1,
+    "comment:9926899e0efbeb68": 1,
+    "comment:9c64a15e41358241": 1,
+    "comment:9f7ce736fca99cd7": 1,
+    "comment:9fef5bc7a912863c": 1,
+    "comment:af1bd9794889bf5f": 1,
+    "comment:b18ce17576561713": 1,
+    "comment:b3eb5d1e970013f1": 1,
+    "comment:b6966129ebf21030": 1,
+    "comment:b98dc7109ccfdf68": 1,
+    "comment:bc368e55b0be9396": 2,
+    "comment:bc9fcb4e4fbf176e": 2,
+    "comment:bf577d74f000a9e2": 1,
+    "comment:cd737b7ffe13d438": 1,
+    "comment:ceed92d58183d11e": 2,
+    "comment:d16ac81def905daf": 1,
+    "comment:d2e45198b1e24fd6": 1,
+    "comment:d57d66923c0bfea8": 1,
+    "comment:dc237b9ffe4918ed": 1,
+    "comment:e281b45958e6b45f": 1,
+    "comment:e325b51f2e18adb0": 1,
+    "comment:e3f8932d4186eeb6": 1,
+    "comment:ead1f96cd2bec768": 2,
+    "comment:eb04e4c7a6754b8f": 1,
+    "comment:ebba0e98500f951a": 1,
+    "comment:ecd9a6b508f3b554": 2,
+    "comment:f1b82c96ca971d41": 1,
+    "comment:f1c4c9f2ea368785": 2,
+    "comment:f1daec6c7b8cc322": 1,
+    "comment:f1f4180531a48296": 1,
+    "comment:fe3b4e97d1e3488a": 1,
+    "comment:ffac74991d1315e5": 1
+  },
+  "src/ui/board/CanvasRenderer.ts": {
+    "comment:534a3b5d1861c5e4": 1,
+    "comment:f4aefc19b97f50f4": 1
+  },
+  "src/ui/board/HitTestIndex.ts": {
+    "comment:47f418cd8755b3ab": 1,
+    "comment:6d17e21a1089a5f2": 1,
+    "comment:7268d6d2ddca3827": 1,
+    "comment:f40932aef588142b": 1
+  },
+  "src/ui/board/iframeStyles.ts": {
+    "comment:ac88134dabe4bdf9": 1
+  },
+  "src/ui/boardFilters.ts": {
+    "comment:23b59c6ed90ae4db": 1,
+    "comment:29625e289c6e7a4b": 1,
+    "comment:6be686d9b15d8da4": 1,
+    "comment:c55c740b210cbe43": 1
+  },
+  "src/ui/boardQuery.ts": {
+    "layer:d8666d8673e42f83": 1
+  },
+  "src/ui/bulkIdempotency.ts": {
+    "layer:e97500dc1720e8d0": 1
+  },
+  "src/ui/http.ts": {
+    "layer:62e8c1cb46fd61a1": 1
+  },
+  "src/ui/iframe/redmineForm.ts": {
+    "comment:18072f33bb313326": 1,
+    "comment:1b8669aac0b7f176": 1,
+    "comment:713bf8b9a753945d": 1,
+    "comment:a296babe070ef1ed": 1
+  },
+  "src/ui/iframe/saveFlow.ts": {
+    "comment:2fcb4c7079909b0f": 1,
+    "comment:5aa2329959fc081f": 1,
+    "comment:c817712f2a5d2adb": 1
+  },
+  "src/ui/toolbar/SavedViewsPopover.tsx": {
+    "effect:b6e70b1b405eb573": 1
+  },
+  "src/ui/toolbar/SearchPopover.tsx": {
+    "effect:b6e70b1b405eb573": 1
+  },
+  "src/ui/toolbar/useDropdownDismiss.ts": {
+    "effect:b6e70b1b405eb573": 1
+  },
+  "src/ui/utils/url.ts": {
+    "comment:27c44d3f99cdd777": 1
+  },
+  "src/ui/workTimer/GlobalTimer.tsx": {
+    "effect:b6e70b1b405eb573": 3,
+    "timer:a570dfc1d7d314f9": 1,
+    "timer:b7e888c924e19d8a": 1
+  },
+  "src/ui/workTimer/PendingWorkModal.tsx": {
+    "effect:b6e70b1b405eb573": 1
+  },
+  "src/ui/workTimer/TimerStartModal.tsx": {
+    "effect:b6e70b1b405eb573": 2
+  },
+  "src/ui/workTimer/recordingCommand.ts": {
+    "timer:e5a1f7170818e652": 2
+  },
+  "src/ui/workTimer/timerStorage.ts": {
+    "comment:159f5b85e689de73": 1,
+    "comment:98bc5dfcd947ee47": 1,
+    "comment:a1a330e6cfc9c15e": 1,
+    "comment:b52a089295706ca9": 1
+  },
+  "src/ui/workTimer/useWorkTimer.ts": {
+    "effect:b6e70b1b405eb573": 4,
+    "timer:02b9f5e8285a97d2": 1,
+    "timer:482ce269da704faa": 1
+  }
+}

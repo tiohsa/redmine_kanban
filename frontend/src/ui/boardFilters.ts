@@ -177,6 +177,16 @@ function endOfWeek(date: Date): Date {
   return e;
 }
 
+function resolveSubtaskFilters(
+  filters: Filters,
+  matchesSelf: boolean,
+  showAllSubtasksOnParentAssignee: boolean,
+): Filters {
+  return showAllSubtasksOnParentAssignee && matchesSelf && filters.assigneeIds.length > 0
+    ? { ...filters, assigneeIds: [] }
+    : filters;
+}
+
 function filterIssues(
   issues: Issue[],
   data: BoardData | null,
@@ -191,20 +201,27 @@ function filterIssues(
 
   return issues.flatMap((issue) => {
     const matchesSelf = matchesIssue(issue, data, filters, q, now0, start, end);
-    const subtaskFilters = showAllSubtasksOnParentAssignee && matchesSelf && filters.assigneeIds.length > 0
-      ? { ...filters, assigneeIds: [] }
-      : filters;
-    const filteredSubtasks = filterSubtasks(issue.subtasks, subtaskFilters, now0, start, end);
+    const subtaskFilters = resolveSubtaskFilters(filters, matchesSelf, showAllSubtasksOnParentAssignee);
+    const filteredSubtasks = filterSubtasks(issue.subtasks, subtaskFilters, showAllSubtasksOnParentAssignee, q, now0, start, end);
     if (!matchesSelf && filteredSubtasks.length === 0) return [];
     return [{ ...issue, subtasks: filteredSubtasks }];
   });
 }
 
-function filterSubtasks(subtasks: Issue['subtasks'], filters: Filters, now0: Date, start: Date, end: Date): NonNullable<Issue['subtasks']> {
+function filterSubtasks(
+  subtasks: Issue['subtasks'],
+  filters: Filters,
+  showAllSubtasksOnParentAssignee: boolean,
+  q: string,
+  now0: Date,
+  start: Date,
+  end: Date,
+): NonNullable<Issue['subtasks']> {
   return (subtasks ?? []).flatMap((subtask) => {
     const child = subtask as unknown as Issue;
-    const nested = filterSubtasks(child.subtasks, filters, now0, start, end);
-    const matchesSelf = matchesIssue(child, null, filters, filters.q.trim().toLowerCase(), now0, start, end);
+    const matchesSelf = matchesIssue(child, null, filters, q, now0, start, end);
+    const childSubtaskFilters = resolveSubtaskFilters(filters, matchesSelf, showAllSubtasksOnParentAssignee);
+    const nested = filterSubtasks(child.subtasks, childSubtaskFilters, showAllSubtasksOnParentAssignee, q, now0, start, end);
     if (!matchesSelf && nested.length === 0) return [];
     return [{ ...subtask, subtasks: nested }];
   });
