@@ -8,7 +8,8 @@
     "build:watch": "vite build --watch",
     "clean:fonts": "node scripts/clean-font-assets.mjs",
     "dev": "vite",
-    "lint": "eslint .",
+    "lint": "eslint . && npm run lint:architecture",
+    "lint:architecture": "node scripts/architecture-check.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest"
   },

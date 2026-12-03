@@ -736,5 +736,127 @@ describe('buildVisibleIssues', () => {
       expect(issues[0].id).toBe(1);
       expect(issues[0].subtasks?.map((s) => s.id)).toEqual([2]);
     });
+
+    it('shows all grandchildren when a non-matching root has a matching intermediate parent', () => {
+      const data = makeBoardData([
+        makeIssue(1, 1, 'Root', {
+          assigned_to_id: 9,
+          subtasks: [
+            makeSubtask(2, 1, 'Intermediate parent', {
+              assigned_to_id: 7,
+              subtasks: [
+                makeSubtask(3, 1, 'Grandchild other', { assigned_to_id: 8 }),
+                makeSubtask(4, 1, 'Grandchild unassigned', { assigned_to_id: null }),
+              ],
+            }),
+          ],
+        }),
+      ]);
+
+      const issues = buildVisibleIssues(
+        data,
+        makeFilters({ assigneeIds: ['7'] }),
+        new Set(),
+        null,
+        { showAllSubtasksOnParentAssignee: true },
+      );
+
+      expect(issues).toHaveLength(1);
+      expect(issues[0].id).toBe(1);
+      expect(issues[0].subtasks?.map((s) => s.id)).toEqual([2]);
+      expect(issues[0].subtasks?.[0].subtasks?.map((s) => s.id)).toEqual([3, 4]);
+    });
+
+    it('keeps only matching grandchildren when neither root nor intermediate parent matches', () => {
+      const data = makeBoardData([
+        makeIssue(1, 1, 'Root', {
+          assigned_to_id: 9,
+          subtasks: [
+            makeSubtask(2, 1, 'Intermediate parent', {
+              assigned_to_id: 8,
+              subtasks: [
+                makeSubtask(3, 1, 'Grandchild matching', { assigned_to_id: 7 }),
+                makeSubtask(4, 1, 'Grandchild non-matching', { assigned_to_id: 10 }),
+              ],
+            }),
+          ],
+        }),
+      ]);
+
+      const issues = buildVisibleIssues(
+        data,
+        makeFilters({ assigneeIds: ['7'] }),
+        new Set(),
+        null,
+        { showAllSubtasksOnParentAssignee: true },
+      );
+
+      expect(issues).toHaveLength(1);
+      expect(issues[0].id).toBe(1);
+      expect(issues[0].subtasks?.map((s) => s.id)).toEqual([2]);
+      expect(issues[0].subtasks?.[0].subtasks?.map((s) => s.id)).toEqual([3]);
+    });
+
+    it('does not trigger bypass when intermediate parent matches assigneeIds but fails a non-assignee filter', () => {
+      const data = makeBoardData([
+        makeIssue(1, 1, 'Root', {
+          assigned_to_id: 9,
+          subtasks: [
+            makeSubtask(2, 1, 'Other intermediate', {
+              assigned_to_id: 7,
+              subtasks: [
+                makeSubtask(3, 1, 'Alpha matching grandchild', { assigned_to_id: 7 }),
+                makeSubtask(4, 1, 'Alpha unassigned grandchild', { assigned_to_id: null }),
+              ],
+            }),
+          ],
+        }),
+      ]);
+
+      const issues = buildVisibleIssues(
+        data,
+        makeFilters({ assigneeIds: ['7'], q: 'Alpha' }),
+        new Set(),
+        null,
+        { showAllSubtasksOnParentAssignee: true },
+      );
+
+      expect(issues).toHaveLength(1);
+      expect(issues[0].id).toBe(1);
+      expect(issues[0].subtasks?.map((s) => s.id)).toEqual([2]);
+      expect(issues[0].subtasks?.[0].subtasks?.map((s) => s.id)).toEqual([3]);
+    });
+
+    it('excludes grandchildren failing non-assignee filters even when intermediate parent matches all filters', () => {
+      const data = makeBoardData([
+        makeIssue(1, 1, 'Root', {
+          assigned_to_id: 9,
+          subtasks: [
+            makeSubtask(2, 1, 'Alpha intermediate', {
+              assigned_to_id: 7,
+              tracker_id: 1,
+              subtasks: [
+                makeSubtask(3, 1, 'Alpha matching grandchild', { assigned_to_id: 8, tracker_id: 1 }),
+                makeSubtask(4, 1, 'Beta wrong text', { assigned_to_id: 8, tracker_id: 1 }),
+                makeSubtask(5, 1, 'Alpha wrong tracker', { assigned_to_id: 8, tracker_id: 2 }),
+              ],
+            }),
+          ],
+        }),
+      ]);
+
+      const issues = buildVisibleIssues(
+        data,
+        makeFilters({ assigneeIds: ['7'], q: 'Alpha', trackerIds: [1] }),
+        new Set(),
+        null,
+        { showAllSubtasksOnParentAssignee: true },
+      );
+
+      expect(issues).toHaveLength(1);
+      expect(issues[0].id).toBe(1);
+      expect(issues[0].subtasks?.map((s) => s.id)).toEqual([2]);
+      expect(issues[0].subtasks?.[0].subtasks?.map((s) => s.id)).toEqual([3]);
+    });
   });
 });
