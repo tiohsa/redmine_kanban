@@ -16,9 +16,14 @@ const fontsourceAssets = {
   },
 };
 
+const vitestExecArgv = process.allowedNodeEnvironmentFlags?.has('--no-experimental-webstorage')
+  ? ['--no-experimental-webstorage']
+  : [];
+
 export default defineConfig(({ mode }) => ({
   test: {
     css: true,
+    execArgv: vitestExecArgv,
   },
   base: './',
   plugins: [fontsourceAssets, react()],

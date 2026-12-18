@@ -2,9 +2,6 @@ ja:
   redmine_kanban:
     project_module: "Kanban"
     label_summary: "概要"
-    label_analyzing: "分析中..."
-    label_analyze: "分析"
-    label_title_ai_analysis: "AI分析"
     label_priority_lane_short: "優先度レーン"
     permission_view: "Kanbanの閲覧"
     permission_manage: "Kanbanの管理"

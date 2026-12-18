@@ -4,11 +4,11 @@ Redmine::Plugin.register :redmine_kanban do
   name 'Redmine Kanban'
   author 'tiohsa'
   description 'Redmine kanban'
-  version '0.11.1'
+  version '0.12.0'
   url 'https://github.com/tiohsa/redmine_kanban'
   author_url 'https://github.com/tiohsa'
   project_module :redmine_kanban do
-    permission :view_redmine_kanban, { 'redmine_kanban/kanban': [:show], 'redmine_kanban/api': [:index, :bootstrap, :metadata, :issues, :entities, :counts, :trackers], 'redmine_kanban/ai_analysis': [:analyze] }, read: true, label: "redmine_kanban.permission_view"
+    permission :view_redmine_kanban, { 'redmine_kanban/kanban': [:show], 'redmine_kanban/api': [:index, :bootstrap, :metadata, :entities, :counts, :trackers] }, read: true, label: "redmine_kanban.permission_view"
     permission :manage_redmine_kanban, { 'redmine_kanban/api': [:move, :create, :update, :destroy, :bulk_create] }, label: "redmine_kanban.permission_manage"
   end
 
