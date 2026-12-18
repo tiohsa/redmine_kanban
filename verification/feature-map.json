@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "boardPath": "/projects/:project_id/kanban",
+  "locatorLocale": "en",
+  "features": [
+    {
+      "id": "board-snapshot",
+      "name": "Kanban Board",
+      "entry": "Open the project Kanban tab.",
+      "spec": "docs/specs/board-snapshot-and-api.md",
+      "api": [
+        "GET /projects/:project_id/kanban/data",
+        "GET /projects/:project_id/kanban/metadata"
+      ],
+      "locators": [
+        {
+          "role": "region",
+          "name": "Kanban Board"
+        }
+      ],
+      "keyboard": [],
+      "invariants": [
+        "A complete API v3 snapshot includes entities, tree, scope_fingerprint and meta.complete. An over-limit response returns a structured error with no partial snapshot."
+      ],
+      "checks": [
+        "e2e/tests/kanban-snapshot.spec.js",
+        "e2e/tests/kanban-large-snapshot.spec.js"
+      ]
+    },
+    {
+      "id": "board-drag-and-drop",
+      "name": "Move cards and swimlanes",
+      "entry": "Drag a card to a status column within the Kanban Board region.",
+      "spec": "docs/specs/board-rendering-and-dnd.md",
+      "api": [
+        "PATCH /projects/:project_id/kanban/issues/:id/move"
+      ],
+      "locators": [
+        {
+          "role": "region",
+          "name": "Kanban Board"
+        }
+      ],
+      "keyboard": [],
+      "invariants": [
+        "Same-category status moves follow workflow. Cross-category moves, including moves to and from no category, have no allowed preview and dispatch no mutation."
+      ],
+      "checks": [
+        "e2e/tests/kanban-move-refresh.spec.js",
+        "frontend/src/ui/board/dropEligibility.test.ts",
+        "frontend/src/ui/board/CanvasPointerController.test.ts",
+        "frontend/src/ui/board/CanvasBoard.test.tsx"
+      ]
+    },
+    {
+      "id": "filters-and-saved-views",
+      "name": "Filter and Saved views",
+      "entry": "Use Filter or Saved views in the board toolbar.",
+      "spec": "docs/specs/filters-and-saved-views.md",
+      "api": [
+        "GET /projects/:project_id/kanban/data",
+        "GET /projects/:project_id/kanban/metadata"
+      ],
+      "locators": [
+        {
+          "role": "button",
+          "name": "Filter"
+        },
+        {
+          "role": "button",
+          "name": "Saved views"
+        }
+      ],
+      "keyboard": [
+        {
+          "key": "Escape",
+          "action": "Close the open toolbar popover and return focus."
+        }
+      ],
+      "invariants": [
+        "Narrowing conditions can recover a complete snapshot after a scope limit. A saved view retains its saved source when applied."
+      ],
+      "checks": [
+        "e2e/tests/kanban-recovery-views.spec.js",
+        "frontend/src/ui/savedViews.multitab.test.tsx"
+      ]
+    },
+    {
+      "id": "display-settings-and-aging",
+      "name": "Display settings and aging",
+      "entry": "Open Display settings in the board toolbar and inspect the board rendering.",
+      "spec": "docs/specs/display-settings-and-aging.md",
+      "api": [],
+      "locators": [
+        {
+          "role": "button",
+          "name": "Display settings"
+        },
+        {
+          "role": "dialog",
+          "name": "Display settings"
+        }
+      ],
+      "keyboard": [
+        {
+          "key": "Escape",
+          "action": "Close Display settings and return focus."
+        }
+      ],
+      "invariants": [
+        "Aging emphasis respects the configured warning and danger thresholds and the closed-issue exclusion."
+      ],
+      "checks": [
+        "e2e/tests/kanban-recovery-views.spec.js",
+        "frontend/src/ui/App.displaySettings.test.tsx",
+        "frontend/src/ui/board/CanvasRenderer.test.ts"
+      ]
+    },
+    {
+      "id": "issue-dialog",
+      "name": "Create and Edit issue",
+      "entry": "Use Create in the toolbar, or open a card and choose Edit issue.",
+      "spec": "docs/specs/issue-dialog-and-native-sync.md",
+      "api": [],
+      "locators": [
+        {
+          "role": "button",
+          "name": "Create"
+        },
+        {
+          "role": "button",
+          "name": "Edit issue"
+        },
+        {
+          "testId": "issue-dialog-footer"
+        }
+      ],
+      "keyboard": [
+        {
+          "key": "Escape",
+          "action": "Close the dialog from the parent page or iframe when no submission is in progress."
+        }
+      ],
+      "invariants": [
+        "Successful native writes reconcile to the authoritative board. Redmine chrome stays hidden inside the dialog."
+      ],
+      "checks": [
+        "e2e/tests/kanban-issue-dialog.spec.js",
+        "e2e/tests/kanban-native-mutation.spec.js"
+      ]
+    },
+    {
+      "id": "issue-mutations-and-hierarchy",
+      "name": "Edit issues and subtasks",
+      "entry": "Open a card or expand its subtasks on the board.",
+      "spec": "docs/specs/issue-mutations-and-hierarchy.md",
+      "api": [
+        "PATCH /projects/:project_id/kanban/issues/:id",
+        "POST /projects/:project_id/kanban/issues/bulk"
+      ],
+      "locators": [
+        {
+          "role": "region",
+          "name": "Kanban Board"
+        }
+      ],
+      "keyboard": [],
+      "invariants": [
+        "Successful mutations return bounded deltas or invalidate the snapshot. Late responses preserve newer child and ancestor state. A bulk create accepts at most 50 non-empty subtasks."
+      ],
+      "checks": [
+        "frontend/src/ui/useIssueMutation.test.tsx",
+        "frontend/src/ui/hooks/useBulkSubtaskMutation.test.tsx",
+        "e2e/tests/kanban-move-overlap.spec.js"
+      ]
+    },
+    {
+      "id": "issue-deletion-and-recreate",
+      "name": "Delete and recreate issues",
+      "entry": "Use a card delete action, confirm, then choose Recreate with same content when offered for a top-level issue.",
+      "spec": "docs/specs/issue-deletion-and-recreate.md",
+      "api": [
+        "DELETE /projects/:project_id/kanban/issues/:id",
+        "POST /projects/:project_id/kanban/issues"
+      ],
+      "locators": [
+        {
+          "role": "button",
+          "name": "Recreate with same content"
+        }
+      ],
+      "keyboard": [],
+      "invariants": [
+        "Physical deletion and scope eviction are distinct. Recreating uses displayed fields and creates a new issue ID."
+      ],
+      "checks": [
+        "frontend/src/ui/useKanbanActions.test.tsx"
+      ]
+    },
+    {
+      "id": "work-timer",
+      "name": "Work timer and time entry",
+      "entry": "Start the timer for an eligible card. Stop it from the board and record time in the native form.",
+      "spec": "docs/specs/work-timer-and-time-entries.md",
+      "api": [],
+      "locators": [
+        {
+          "testId": "timer-start-modal"
+        },
+        {
+          "testId": "global-timer-stop-button"
+        },
+        {
+          "testId": "global-timer-record-button"
+        },
+        {
+          "testId": "pending-work-modal"
+        }
+      ],
+      "keyboard": [],
+      "invariants": [
+        "Only the recording owner can submit. Retrying synchronization does not post a duplicate time entry."
+      ],
+      "checks": [
+        "e2e/tests/kanban-worktime.spec.js",
+        "frontend/src/ui/iframe/timeEntryOperation.test.ts"
+      ]
+    }
+  ]
+}

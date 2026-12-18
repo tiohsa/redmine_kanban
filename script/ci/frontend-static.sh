@@ -13,7 +13,17 @@ case "${1:-all}" in
     exec npm --prefix frontend run build
     ;;
   lint)
-    exec npm --prefix frontend run lint
+    baseline_path=frontend/scripts/architecture-baseline.json
+    if [[ -n "${ARCHITECTURE_BASE_REF:-}" ]]; then
+      baseline_entry="$(git ls-tree "$ARCHITECTURE_BASE_REF" -- "$baseline_path")"
+      if [[ -n "$baseline_entry" ]]; then
+        ARCHITECTURE_PREVIOUS_BASELINE="$(mktemp)"
+        export ARCHITECTURE_PREVIOUS_BASELINE
+        trap 'rm -f "$ARCHITECTURE_PREVIOUS_BASELINE"' EXIT
+        git show "$ARCHITECTURE_BASE_REF:$baseline_path" > "$ARCHITECTURE_PREVIOUS_BASELINE"
+      fi
+    fi
+    npm --prefix frontend run lint
     ;;
   typecheck)
     exec npm --prefix frontend run typecheck

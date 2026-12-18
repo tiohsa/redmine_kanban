@@ -13,6 +13,7 @@ specs/
 .serena/
 docs/*
 !docs/specs/
+!docs/reference/
 e2e/test-results/
 .codegraph/
 .agents/

@@ -2,9 +2,6 @@ en:
   redmine_kanban:
     project_module: "Kanban"
     label_summary: "Summary"
-    label_analyzing: "Analyzing..."
-    label_analyze: "Analyze"
-    label_title_ai_analysis: "AI Analysis"
     label_priority_lane_short: "Priority lanes"
     permission_view: "View Kanban"
     permission_manage: "Manage Kanban"

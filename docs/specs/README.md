@@ -21,3 +21,4 @@ Each specification follows the `spec-author-v2` template (`Goal`, `Non-goals / O
 1. **Canonical Source of Truth:** If a specification and the implementation disagree, verify the intended behavior from code and tests and update either the spec or the code so no contradiction remains.
 2. **Update Together:** Whenever a feature is added or behavior, public APIs, limits, permissions, or constraints change, update the corresponding `docs/specs/*.md` file(s) in the same task.
 3. **Architecture & Invariants:** Module boundaries and dependency directions are governed by [ARCHITECTURE.md](../../ARCHITECTURE.md), and repository-wide invariants and workflows by [AGENTS.md](../../AGENTS.md).
+4. **Non-Canonical Reference Documents:** Visual design references under `docs/reference/` (such as [DESIGN.md](../reference/DESIGN.md)) are non-canonical reference material; `docs/specs/` remains the canonical source of truth for feature specifications.
