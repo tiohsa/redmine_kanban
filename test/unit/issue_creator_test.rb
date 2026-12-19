@@ -340,9 +340,12 @@ class RedmineKanbanIssueCreatorTest < ActiveSupport::TestCase
   end
 
   def test_single_create_returns_persisted_lock_version_for_immediate_update_and_delete
+    previous_user = User.current
+    User.current = User.anonymous
+
     creator, = issue_creator
     created = creator.create(params: issue_params(subject: 'single lock version check'))
-    assert_equal true, created[:ok]
+    assert_equal true, created[:ok], created.inspect
 
     persisted = Issue.find(created.dig(:issue, :id))
     assert_equal persisted.lock_version, created.dig(:issue, :lock_version)
@@ -354,16 +357,18 @@ class RedmineKanbanIssueCreatorTest < ActiveSupport::TestCase
     assert_equal :conflict, conflict[:http_status]
 
     updated = updater.update(issue_id: persisted.id, params: { subject: 'updated immediately', lock_version: created.dig(:issue, :lock_version) })
-    assert_equal true, updated[:ok]
+    assert_equal true, updated[:ok], updated.inspect
 
     second = creator.create(params: issue_params(subject: 'single delete lock version check'))
-    assert_equal true, second[:ok]
+    assert_equal true, second[:ok], second.inspect
     second_issue = Issue.find(second.dig(:issue, :id))
     assert_equal second_issue.lock_version, second.dig(:issue, :lock_version)
 
     destroyed = RedmineKanban::IssueDestroyer.new(project: @project, issue: second_issue, user: @user)
       .destroy(lock_version: second.dig(:issue, :lock_version))
-    assert_equal true, destroyed[:ok]
+    assert_equal true, destroyed[:ok], destroyed.inspect
+  ensure
+    User.current = previous_user
   end
 
   def test_bulk_create_returns_persisted_lock_version_for_parent_and_subtasks

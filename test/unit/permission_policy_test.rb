@@ -72,7 +72,59 @@ class RedmineKanbanPermissionPolicyTest < Minitest::Test
     refute RedmineKanban::PermissionPolicy.new(user: fake_user(:edit_issues)).can_log_time?(@project)
   end
 
+  def test_tracker_editable_and_deletable_pass_policy_user_when_uncached
+    authorized_user = fake_user(:view_redmine_kanban, :manage_redmine_kanban, :edit_issues, :delete_issues)
+    denied_user = fake_user(:view_redmine_kanban, :manage_redmine_kanban, :edit_issues, :delete_issues)
+    issue = fake_issue(project: @project, editable_for: authorized_user, deletable_for: authorized_user)
+
+    authorized_policy = RedmineKanban::PermissionPolicy.new(user: authorized_user)
+    denied_policy = RedmineKanban::PermissionPolicy.new(user: denied_user)
+
+    assert authorized_policy.can_update_issue?(issue, @project)
+    assert authorized_policy.can_move_issue?(issue, @project)
+    assert authorized_policy.can_delete_issue?(issue, @project)
+    refute denied_policy.can_update_issue?(issue, @project)
+    refute denied_policy.can_move_issue?(issue, @project)
+    refute denied_policy.can_delete_issue?(issue, @project)
+  end
+
+  def test_tracker_editable_and_deletable_pass_policy_user_when_cached
+    authorized_user = fake_user(:view_redmine_kanban, :manage_redmine_kanban, :edit_issues, :delete_issues)
+    denied_user = fake_user(:view_redmine_kanban, :manage_redmine_kanban, :edit_issues, :delete_issues)
+    issue = fake_issue(
+      project: @project,
+      project_id: 1,
+      tracker_id: 2,
+      author_id: 3,
+      editable_for: authorized_user,
+      deletable_for: authorized_user
+    )
+
+    authorized_policy = RedmineKanban::PermissionPolicy.new(user: authorized_user)
+    denied_policy = RedmineKanban::PermissionPolicy.new(user: denied_user)
+
+    assert authorized_policy.can_update_issue?(issue, @project)
+    assert authorized_policy.can_move_issue?(issue, @project)
+    assert authorized_policy.can_delete_issue?(issue, @project)
+    refute denied_policy.can_update_issue?(issue, @project)
+    refute denied_policy.can_move_issue?(issue, @project)
+    refute denied_policy.can_delete_issue?(issue, @project)
+  end
+
   private
+
+  def fake_issue(project:, editable_for:, deletable_for:, project_id: nil, tracker_id: nil, author_id: nil)
+    Object.new.tap do |issue|
+      issue.define_singleton_method(:project) { project }
+      unless project_id.nil?
+        issue.define_singleton_method(:project_id) { project_id }
+        issue.define_singleton_method(:tracker_id) { tracker_id }
+        issue.define_singleton_method(:author_id) { author_id }
+      end
+      issue.define_singleton_method(:editable?) { |user| user.equal?(editable_for) }
+      issue.define_singleton_method(:deletable?) { |user| user.equal?(deletable_for) }
+    end
+  end
 
   def assert_policy_allows(method_name, first_permission, second_permission)
     assert policy_with(:view_redmine_kanban, first_permission, second_permission).public_send(method_name, @project)
