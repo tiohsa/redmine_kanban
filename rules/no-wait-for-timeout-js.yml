@@ -1,0 +1,9 @@
+id: no-wait-for-timeout-js
+language: javascript
+severity: error
+message: "Avoid fixed waitForTimeout(). Use Playwright web-first assertions (e.g. toBeVisible()), conditional waits with timeout, or waitForResponse() instead."
+files:
+  - "e2e/**/*.js"
+  - "**/*.spec.js"
+rule:
+  pattern: $PAGE.waitForTimeout($$$ARGS)

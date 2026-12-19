@@ -43,11 +43,11 @@ async function dragAndWaitForMove(page, issueId, from, to) {
     ), { timeout: 15_000 });
     responsePromise.catch(() => {});
     await page.mouse.move(from.x, from.y);
-    await page.waitForTimeout(150);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.mouse.down();
     await page.mouse.move(from.x + 6, from.y + 6, { steps: 3 });
     await page.mouse.move(to.x, to.y, { steps: 20 });
-    await page.waitForTimeout(150);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.mouse.up();
     try {
       return await responsePromise;

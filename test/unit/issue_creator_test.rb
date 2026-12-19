@@ -1,6 +1,8 @@
 require File.expand_path('../../../../test/test_helper', File.expand_path(__dir__))
 require_relative '../../lib/redmine_kanban/mutation_result_builder'
 require_relative '../../lib/redmine_kanban/issue_creator'
+require_relative '../../lib/redmine_kanban/issue_updater'
+require_relative '../../lib/redmine_kanban/issue_destroyer'
 
 class RedmineKanbanIssueCreatorTest < ActiveSupport::TestCase
   fixtures :projects, :users, :roles, :members, :member_roles, :enabled_modules, :issues, :issue_statuses, :trackers,
@@ -335,6 +337,88 @@ class RedmineKanbanIssueCreatorTest < ActiveSupport::TestCase
     refute_includes bulk_result[:evicted_issue_ids], grandparent.id
   ensure
     @role.update!(issues_visibility: previous_visibility) if previous_visibility
+  end
+
+  def test_single_create_returns_persisted_lock_version_for_immediate_update_and_delete
+    previous_user = User.current
+    User.current = User.anonymous
+
+    creator, = issue_creator
+    created = creator.create(params: issue_params(subject: 'single lock version check'))
+    assert_equal true, created[:ok], created.inspect
+
+    persisted = Issue.find(created.dig(:issue, :id))
+    assert_equal persisted.lock_version, created.dig(:issue, :lock_version)
+    assert_equal persisted.lock_version, created[:created_issues].first[:lock_version]
+
+    updater = RedmineKanban::IssueUpdater.new(project: @project, user: @user)
+    conflict = updater.update(issue_id: persisted.id, params: { subject: 'stale overwrite', lock_version: persisted.lock_version + 99 })
+    assert_equal false, conflict[:ok]
+    assert_equal :conflict, conflict[:http_status]
+
+    updated = updater.update(issue_id: persisted.id, params: { subject: 'updated immediately', lock_version: created.dig(:issue, :lock_version) })
+    assert_equal true, updated[:ok], updated.inspect
+
+    second = creator.create(params: issue_params(subject: 'single delete lock version check'))
+    assert_equal true, second[:ok], second.inspect
+    second_issue = Issue.find(second.dig(:issue, :id))
+    assert_equal second_issue.lock_version, second.dig(:issue, :lock_version)
+
+    destroyed = RedmineKanban::IssueDestroyer.new(project: @project, issue: second_issue, user: @user)
+      .destroy(lock_version: second.dig(:issue, :lock_version))
+    assert_equal true, destroyed[:ok], destroyed.inspect
+  ensure
+    User.current = previous_user
+  end
+
+  def test_bulk_create_returns_persisted_lock_version_for_parent_and_subtasks
+    creator, = issue_creator
+    result = creator.create_with_subtasks(
+      parent_params: issue_params(subject: 'bulk lock parent'),
+      subtasks: [
+        issue_params(subject: 'bulk lock child 1'),
+        issue_params(subject: 'bulk lock child 2')
+      ],
+      idempotency_key: 'bulk-lock-version-new-parent'
+    )
+    assert_equal true, result[:ok]
+
+    parent_record = Issue.find(result.dig(:issue, :id))
+    assert_equal parent_record.lock_version, result.dig(:issue, :lock_version)
+    created_by_id = result[:created_issues].index_by { |entry| entry[:id] }
+    assert_equal parent_record.lock_version, created_by_id[parent_record.id][:lock_version]
+
+    result[:subtasks].each do |subtask_dto|
+      subtask_record = Issue.find(subtask_dto[:id])
+      assert_equal subtask_record.lock_version, subtask_dto[:lock_version]
+      assert_equal subtask_record.lock_version, created_by_id[subtask_record.id][:lock_version]
+    end
+
+    updater = RedmineKanban::IssueUpdater.new(project: @project, user: @user)
+    parent_update = updater.update(
+      issue_id: parent_record.id,
+      params: { subject: 'bulk lock parent updated', lock_version: result.dig(:issue, :lock_version) }
+    )
+    assert_equal true, parent_update[:ok]
+
+    first_subtask = result[:subtasks].first
+    subtask_update = updater.update(
+      issue_id: first_subtask[:id],
+      params: { subject: 'bulk lock child updated', lock_version: first_subtask[:lock_version] }
+    )
+    assert_equal true, subtask_update[:ok]
+  end
+
+  def test_bulk_create_under_existing_parent_returns_reloaded_parent_lock_version
+    parent = build_issue(subject: 'existing lock parent')
+    creator, = issue_creator
+    result = creator.create_with_subtasks(
+      parent_params: { parent_issue_id: parent.id },
+      subtasks: [issue_params(subject: 'existing lock child')],
+      idempotency_key: 'bulk-lock-version-existing-parent'
+    )
+    assert_equal true, result[:ok]
+    assert_equal parent.reload.lock_version, result.dig(:issue, :lock_version)
   end
 
   private

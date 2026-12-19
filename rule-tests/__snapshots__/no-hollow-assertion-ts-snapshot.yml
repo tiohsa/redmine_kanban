@@ -1,0 +1,20 @@
+id: no-hollow-assertion-ts
+snapshots:
+  "await expect(createUser({ email: '' })).rejects.toThrow();\n":
+    labels:
+    - source: "expect(createUser({ email: '' })).rejects.toThrow()"
+      style: primary
+      start: 6
+      end: 57
+  "expect(() => parse('')).toThrow();\n":
+    labels:
+    - source: expect(() => parse('')).toThrow()
+      style: primary
+      start: 0
+      end: 33
+  "expect(res).toBeDefined();\n":
+    labels:
+    - source: expect(res).toBeDefined()
+      style: primary
+      start: 0
+      end: 25

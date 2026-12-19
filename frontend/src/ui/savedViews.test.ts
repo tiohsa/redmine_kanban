@@ -13,22 +13,25 @@ describe('saved view documents', () => {
     expect(parseSavedViews(JSON.stringify(document))).toEqual(document);
     expect(copyViewSettings({ ...settings, fontSize: 30 } as SavedViewSettings)).not.toHaveProperty('fontSize');
   });
-  it.each(['{', '{"version":2,"views":[]}', '{"version":1,"views":{}}', JSON.stringify({ version: 1, views: [{ id: 'x', name: 'X', settings: { ...settings, filters: { ...settings.filters, dueDays: null } } }] })])('rejects unreadable data %s', (raw) => expect(() => parseSavedViews(raw)).toThrow());
+  it('rejects malformed JSON', () => {
+    expect(() => parseSavedViews('{')).toThrow(SyntaxError);
+  });
+  it.each(['{"version":2,"views":[]}', '{"version":1,"views":{}}', JSON.stringify({ version: 1, views: [{ id: 'x', name: 'X', settings: { ...settings, filters: { ...settings.filters, dueDays: null } } }] })])('rejects unreadable data %s', (raw) => expect(() => parseSavedViews(raw)).toThrow('saved_views_unreadable'));
   it('rejects string-like arrays instead of coercing invalid field types', () => {
     for (const invalid of [
       { ...settings, filters: { ...settings.filters, due: ['all'] } },
       { ...settings, sortConfig: [{ field: ['due'], direction: 'asc' }] },
       { ...settings, sortConfig: [{ field: 'due', direction: ['asc'] }] },
     ]) {
-      expect(() => parseSavedViews(JSON.stringify({ version: 1, views: [{ id: 'a', name: 'A', settings: invalid }] }))).toThrow();
+      expect(() => parseSavedViews(JSON.stringify({ version: 1, views: [{ id: 'a', name: 'A', settings: invalid }] }))).toThrow('saved_views_unreadable');
     }
   });
 
   it('validates names and duplicate names without implicit replacement', () => {
     expect(validateViewName(' A ', [])).toBe('A');
     expect(validateViewName('x'.repeat(80), [])).toHaveLength(80);
-    expect(() => validateViewName('x'.repeat(81), [])).toThrow();
-    expect(() => validateViewName(' ', [])).toThrow();
+    expect(() => validateViewName('x'.repeat(81), [])).toThrow('saved_views_name_invalid');
+    expect(() => validateViewName(' ', [])).toThrow('saved_views_name_invalid');
     const views = [{ id: 'a', name: 'A', settings }];
     expect(() => validateViewName('A', views)).toThrow('saved_views_duplicate');
     expect(validateViewName('A', views, 'a')).toBe('A');

@@ -24,6 +24,7 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@ast-grep/cli": "^0.51.4",
     "@eslint/js": "^9.39.4",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.1",

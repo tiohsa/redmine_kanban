@@ -35,7 +35,9 @@ describe('work timer domain', () => {
   it('only permits the recording state machine transitions', () => {
     const stopped = stop(createTimerSession(1, 'Issue', 5, false, 10, 1_000), 61_000);
     const editing = beginRecording(stopped, 'tab', 62_000)!;
-    expect(cancelRecording(editing, editing.recordingAttempt!.id)).toBeDefined();
+    const cancelled = cancelRecording(editing, editing.recordingAttempt!.id);
+    expect(cancelled?.state).toBe('stopped_pending_record');
+    expect(cancelled).not.toHaveProperty('recordingAttempt');
     expect(completeRecording(editing, editing.recordingAttempt!.id)).toBeUndefined();
     const submitting = beginSubmission(editing, editing.recordingAttempt!.id)!;
     expect(cancelRecording(submitting, submitting.recordingAttempt!.id)).toBeUndefined();

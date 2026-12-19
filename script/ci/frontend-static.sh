@@ -24,6 +24,8 @@ case "${1:-all}" in
       fi
     fi
     npm --prefix frontend run lint
+    npx --prefix frontend ast-grep test
+    npx --prefix frontend ast-grep scan
     ;;
   typecheck)
     exec npm --prefix frontend run typecheck
@@ -34,6 +36,8 @@ case "${1:-all}" in
   all)
     npm --prefix frontend run typecheck
     npm --prefix frontend run lint
+    npx --prefix frontend ast-grep test
+    npx --prefix frontend ast-grep scan
     npm --prefix frontend run test -- --run
     exec npm --prefix frontend run build
     ;;
