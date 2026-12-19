@@ -324,7 +324,7 @@ afterEach(() => {
     }
 
     expect(context.fillText).toHaveBeenCalledWith('calendar_today', expect.any(Number), expect.any(Number));
-    expect(badge).toBeDefined();
+    expect(badge).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
     if (dueDate) {
       const expectedText = dueDate === '2026-09-18' ? `!${dueDate}` : dueDate;
       expect(context.fillText).toHaveBeenCalledWith(expectedText, expect.any(Number), expect.any(Number));
@@ -460,7 +460,7 @@ afterEach(() => {
     expect(badge.y).toBe(priority.y);
     expect(badge.x + badge.width).toBeLessThan(progress.x);
     const age = context.fillText.mock.calls.find(([text]) => text === '3d');
-    expect(age).toBeDefined();
+    expect(age?.[0]).toBe('3d');
     expect(age![1]).toBeGreaterThan(badge.x + badge.width);
     expect(age![1] + context.measureText('3d').width).toBeLessThan(progress.x);
 
@@ -494,8 +494,8 @@ afterEach(() => {
     const priority = rectMap.priorityBadges.get(issue.id);
     const date = rectMap.dateBadges.get(issue.id);
     const progress = rectMap.progressDonuts.get(issue.id)!;
-    expect(priority).toBeDefined();
-    expect(date).toBeDefined();
+    expect(priority).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
+    expect(date).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
     expect(priority!.x + priority!.width + 8).toBeLessThanOrEqual(date!.x);
     expect(date!.x + date!.width).toBeLessThanOrEqual(progress.x);
     expect(context.fillText).toHaveBeenCalledWith('calendar_today', expect.any(Number), expect.any(Number));
@@ -539,7 +539,7 @@ afterEach(() => {
     const subject = rectMap.cardSubjects.get(issue.id)!;
 
     expect(card.height).toBe(34);
-    expect(subject).toBeDefined();
+    expect(subject).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
     expect(rectMap.priorityBadges.get(issue.id)).toBeUndefined();
     expect(rectMap.dateBadges.get(issue.id)).toBeUndefined();
     expect(rectMap.progressDonuts.get(issue.id)).toBeUndefined();

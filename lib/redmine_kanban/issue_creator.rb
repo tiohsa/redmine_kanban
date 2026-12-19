@@ -21,6 +21,7 @@ module RedmineKanban
       issue, error = persist_issue(params: params)
       return error if error
 
+      issue.reload
       updated_ancestors = issue.parent_id.present? ? ancestor_issues_for(issue) : []
       mutation = mutation_result_builder.build(
         issue_updates: updated_ancestors,
@@ -88,12 +89,18 @@ module RedmineKanban
         next result unless result&.dig(:ok)
 
         created_issues = Issue.where(id: created_issue_ids.compact).to_a
+        reloaded_by_id = created_issues.index_by(&:id)
+        reloaded_parent = if parent_issue_id.present?
+                            Issue.visible(@user).find_by(id: parent_issue_id)
+                          else
+                            reloaded_by_id[parent_issue.id] || parent_issue
+                          end
         updated_ancestors = if parent_issue_id.present?
-                              reloaded_parent = Issue.visible(@user).find_by(id: parent_issue_id)
                               reloaded_parent ? [reloaded_parent, *ancestor_issues_for(reloaded_parent)].uniq(&:id) : []
                             else
                               []
                             end
+        reloaded_subtasks = created.map { |child| reloaded_by_id[child.id] || child }
         mutation = mutation_result_builder.build(
           issue_updates: updated_ancestors,
           created_issues: created_issues,
@@ -104,7 +111,7 @@ module RedmineKanban
           end,
           invalidations: { column_counts: true, board_snapshot: @board_context.issue_filter.active? }
         )
-        creation_result(mutation, issue: parent_issue, subtasks: created)
+        creation_result(mutation, issue: reloaded_parent || parent_issue, subtasks: reloaded_subtasks)
       end
     end
 

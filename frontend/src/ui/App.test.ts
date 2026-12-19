@@ -185,7 +185,7 @@ describe('App board scope helpers', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Submit test creation' }));
 
     await waitFor(() => expect(resetQueries).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(finishSnapshotRefresh).toBeDefined());
+    await waitFor(() => expect(typeof finishSnapshotRefresh).toBe('function'));
     expect(postJson).toHaveBeenCalledTimes(1);
     expect(vi.mocked(postJson).mock.calls[0][0]).toContain(kind === 'bulk' ? '/issues/bulk' : '/issues?');
     expect(vi.mocked(postJson).mock.calls[0][0]).toContain('filter_q=active');
@@ -245,7 +245,7 @@ describe('App board scope helpers', () => {
       React.createElement(App, { dataUrl: '/projects/demo/kanban/data', initialCurrentUserId: 7 }),
     ));
 
-    await waitFor(() => expect(finishInitialLoad).toBeDefined());
+    await waitFor(() => expect(typeof finishInitialLoad).toBe('function'));
     expect(document.querySelector('.rk-popup-info[role="dialog"]')).not.toBeNull();
     await act(async () => { finishInitialLoad?.(snapshot); });
     await screen.findByTestId('canvas-issue-ids');
@@ -269,7 +269,7 @@ describe('App board scope helpers', () => {
     expect(metadataRequestCount()).toBe(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Move test issue' }));
-    await waitFor(() => expect(finishSnapshotRefresh).toBeDefined());
+    await waitFor(() => expect(typeof finishSnapshotRefresh).toBe('function'));
     expect(snapshotRequests).toBe(2);
     expect(metadataRequestCount()).toBe(1);
     expect(postJson).toHaveBeenCalledTimes(1);

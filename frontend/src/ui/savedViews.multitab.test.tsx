@@ -223,7 +223,7 @@ describe('saved views across tabs', () => {
     const remove = vi.spyOn(window, 'removeEventListener');
     const { unmount } = renderHook(() => useSavedViews(key, settings, vi.fn()));
     const handler = add.mock.calls.find(([type]) => type === 'storage')?.[1];
-    expect(handler).toBeDefined();
+    expect(typeof handler).toBe('function');
     unmount();
     expect(remove).toHaveBeenCalledWith('storage', handler);
   });

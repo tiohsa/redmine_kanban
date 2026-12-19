@@ -14,7 +14,7 @@ describe('Time Entry operation identity', () => {
     }
   });
   it.each([0, -1, NaN, 1.5])('rejects invalid issue %s at creation', id => {
-    expect(() => createTimeEntryOperation('', id)).toThrow();
+    expect(() => createTimeEntryOperation('', id)).toThrow('Invalid Time Entry issue');
   });
   it.each([0, 99])('rejects URL / issue mismatches in the shared resolver: %s', issueId => {
     const operation = { origin: 'time_entry_on_close' as const, issueId, url: '/issues/12/time_entries/new' };
