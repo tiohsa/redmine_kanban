@@ -1,0 +1,506 @@
+import {
+  DEFAULT_FIXED_BANDS,
+  DEFAULT_SLOT_DURATION_MINUTES,
+  MAX_TARGET_STATUSES,
+  MIN_SLOT_DURATION_MINUTES,
+  MIN_TARGET_STATUSES,
+  TIMELINE_END_MINUTES,
+  TIMELINE_SNAP_MINUTES,
+  TIMELINE_START_MINUTES,
+  createDefaultTimetableSettings,
+  createEmptyTimetableDailyState,
+  resolveDefaultTargetStatusIds,
+} from './defaults';
+import {
+  TIMETABLE_SCHEMA_VERSION,
+  type FixedBand,
+  type HeavyInterruptTemplate,
+  type TimetableDailyLog,
+  type TimetableDailyState,
+  type TimetableSettings,
+  type TimetableSlot,
+  type TimetableStatusOption,
+  type TimetableTimerMode,
+  type TimetableTimerState,
+} from './types';
+
+export { resolveDefaultTargetStatusIds };
+
+const VALID_TIMER_MODES: ReadonlySet<string> = new Set<TimetableTimerMode>([
+  'idle',
+  'focus',
+  'light_interruption',
+  'heavy_interruption',
+]);
+
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isPositiveInt = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+const isNonNegativeFinite = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const isNonNegativeInt = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+const clamp = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, value));
+
+export function toggleTargetStatusId(currentIds: number[], statusId: number): number[] {
+  if (currentIds.includes(statusId)) {
+    if (currentIds.length <= MIN_TARGET_STATUSES) return [...currentIds];
+    return currentIds.filter((id) => id !== statusId);
+  }
+  if (currentIds.length >= MAX_TARGET_STATUSES) return [...currentIds];
+  return [...currentIds, statusId];
+}
+
+export function roundUpToFiveMinutes(elapsedSeconds: number): number {
+  if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return 5;
+  return Math.max(5, Math.ceil(elapsedSeconds / 300) * 5);
+}
+
+export function minutesToRedmineHours(minutes: number): number {
+  if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+  return Math.round((minutes / 60) * 100) / 100;
+}
+
+export function snapToQuarterHour(minutes: number): number {
+  return Math.round(minutes / TIMELINE_SNAP_MINUTES) * TIMELINE_SNAP_MINUTES;
+}
+
+export function placeOrMoveSlot(
+  state: TimetableDailyState,
+  issueId: number,
+  startMinutes: number,
+  durationMinutes: number,
+  now: number,
+): TimetableDailyState {
+  const maxStart = TIMELINE_END_MINUTES - MIN_SLOT_DURATION_MINUTES;
+  const clampedStart = clamp(snapToQuarterHour(startMinutes), TIMELINE_START_MINUTES, maxStart);
+  const rawDuration = Number.isFinite(durationMinutes) ? durationMinutes : DEFAULT_SLOT_DURATION_MINUTES;
+  const maxDuration = TIMELINE_END_MINUTES - clampedStart;
+  const clampedDuration = clamp(snapToQuarterHour(rawDuration), MIN_SLOT_DURATION_MINUTES, maxDuration);
+
+  return {
+    ...state,
+    updatedAt: now,
+    slots: {
+      ...state.slots,
+      [String(issueId)]: {
+        issueId,
+        startMinutes: clampedStart,
+        durationMinutes: clampedDuration,
+      },
+    },
+  };
+}
+
+export function resizeSlot(
+  state: TimetableDailyState,
+  issueId: number,
+  nextDurationMinutes: number,
+  now: number,
+): TimetableDailyState {
+  const key = String(issueId);
+  const existing = state.slots[key];
+  if (!existing) return state;
+
+  const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, TIMELINE_END_MINUTES - existing.startMinutes);
+  const clampedDuration = clamp(snapToQuarterHour(nextDurationMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
+
+  return {
+    ...state,
+    updatedAt: now,
+    slots: {
+      ...state.slots,
+      [key]: {
+        ...existing,
+        durationMinutes: clampedDuration,
+      },
+    },
+  };
+}
+
+export function removeSlot(
+  state: TimetableDailyState,
+  issueId: number,
+  now: number,
+): TimetableDailyState {
+  const key = String(issueId);
+  if (!(key in state.slots)) return state;
+
+  const nextSlots = { ...state.slots };
+  delete nextSlots[key];
+
+  return {
+    ...state,
+    updatedAt: now,
+    slots: nextSlots,
+  };
+}
+
+export function clearAllSlots(state: TimetableDailyState, now: number): TimetableDailyState {
+  return {
+    ...state,
+    updatedAt: now,
+    slots: {},
+  };
+}
+
+export function clearUnclosedSlots(
+  state: TimetableDailyState,
+  closedIssueIds: ReadonlySet<number>,
+  now: number,
+): TimetableDailyState {
+  const nextSlots: Record<string, TimetableSlot> = {};
+  for (const [key, slot] of Object.entries(state.slots)) {
+    if (closedIssueIds.has(slot.issueId)) {
+      nextSlots[key] = slot;
+    }
+  }
+
+  return {
+    ...state,
+    updatedAt: now,
+    slots: nextSlots,
+  };
+}
+
+export function addExtraIssueId(
+  state: TimetableDailyState,
+  issueId: number,
+  now: number,
+): TimetableDailyState {
+  if (!isPositiveInt(issueId)) return state;
+  const current = state.extraIssueIds ?? [];
+  if (current.includes(issueId)) return state;
+
+  return {
+    ...state,
+    updatedAt: now,
+    extraIssueIds: [...current, issueId],
+  };
+}
+
+export function prependExtraIssueId(
+  state: TimetableDailyState,
+  issueId: number,
+  now: number,
+): TimetableDailyState {
+  if (!isPositiveInt(issueId)) return state;
+  const current = state.extraIssueIds ?? [];
+  if (current[0] === issueId) return state;
+
+  return {
+    ...state,
+    updatedAt: now,
+    extraIssueIds: [issueId, ...current.filter((id) => id !== issueId)],
+  };
+}
+
+export function detectOverlappingIssueIds(slots: Record<string, TimetableSlot>): Set<number> {
+  const list = Object.values(slots);
+  const overlapping = new Set<number>();
+
+  for (let i = 0; i < list.length; i += 1) {
+    const a = list[i];
+    const aEnd = a.startMinutes + a.durationMinutes;
+    for (let j = i + 1; j < list.length; j += 1) {
+      const b = list[j];
+      const bEnd = b.startMinutes + b.durationMinutes;
+      if (a.startMinutes < bEnd && b.startMinutes < aEnd) {
+        overlapping.add(a.issueId);
+        overlapping.add(b.issueId);
+      }
+    }
+  }
+
+  return overlapping;
+}
+
+export function needsRolloverConfirmation(state: TimetableDailyState, today: string): boolean {
+  if (state.date === today) return false;
+  if (state.timer.mode !== 'idle') return true;
+  return Object.values(state.dailyLogs).some((log) => log.unrecordedSeconds > 0);
+}
+
+export function shouldAcceptIncomingState(currentUpdatedAt: number, incomingUpdatedAt: number): boolean {
+  if (!Number.isFinite(incomingUpdatedAt)) return false;
+  if (!Number.isFinite(currentUpdatedAt)) return true;
+  return incomingUpdatedAt >= currentUpdatedAt;
+}
+
+function normalizeTargetStatusIds(value: unknown, statuses: TimetableStatusOption[]): number[] {
+  if (!Array.isArray(value)) return resolveDefaultTargetStatusIds(statuses);
+  const unique: number[] = [];
+  for (const item of value) {
+    if (isPositiveInt(item) && !unique.includes(item)) {
+      unique.push(item);
+      if (unique.length >= MAX_TARGET_STATUSES) break;
+    }
+  }
+  return unique.length > 0 ? unique : resolveDefaultTargetStatusIds(statuses);
+}
+
+const POSITIVE_INT_KEY_PATTERN = /^[1-9]\d*$/;
+
+function parseCustomFieldValues(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!POSITIVE_INT_KEY_PATTERN.test(key)) continue;
+    if (typeof entry === 'string') {
+      result[key] = entry;
+    } else if (typeof entry === 'number' && Number.isFinite(entry)) {
+      result[key] = String(entry);
+    }
+  }
+  return result;
+}
+
+function parseHeavyInterruptTemplates(value: unknown): HeavyInterruptTemplate[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const seenIds = new Set<string>();
+  const templates: HeavyInterruptTemplate[] = [];
+
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!id || !name || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    templates.push({
+      id,
+      name,
+      subjectPrefix: typeof item.subjectPrefix === 'string' ? item.subjectPrefix : '',
+      projectId: isPositiveInt(item.projectId) ? item.projectId : null,
+      trackerId: isPositiveInt(item.trackerId) ? item.trackerId : null,
+      priorityId: isPositiveInt(item.priorityId) ? item.priorityId : null,
+      statusId: isPositiveInt(item.statusId) ? item.statusId : null,
+      parentIssueId: isPositiveInt(item.parentIssueId) ? item.parentIssueId : null,
+      customFieldValues: parseCustomFieldValues(item.customFieldValues),
+    });
+  }
+
+  return templates.length > 0 ? templates : undefined;
+}
+
+export type FixedBandValidationError = {
+  index: number;
+  code: 'empty_label' | 'invalid_range';
+};
+
+const isValidBandMinute = (value: unknown): value is number =>
+  typeof value === 'number'
+  && Number.isInteger(value)
+  && value >= TIMELINE_START_MINUTES
+  && value <= TIMELINE_END_MINUTES
+  && value % TIMELINE_SNAP_MINUTES === 0;
+
+export function resolveEffectiveFixedBands(settings: TimetableSettings): FixedBand[] {
+  return settings.fixedBands !== undefined ? settings.fixedBands : [...DEFAULT_FIXED_BANDS];
+}
+
+export function validateFixedBands(bands: FixedBand[]): FixedBandValidationError[] {
+  const errors: FixedBandValidationError[] = [];
+
+  for (let index = 0; index < bands.length; index += 1) {
+    const band = bands[index];
+    if (band.label.trim().length === 0) {
+      errors.push({ index, code: 'empty_label' });
+    }
+    if (
+      !isValidBandMinute(band.startMinutes)
+      || !isValidBandMinute(band.endMinutes)
+      || band.endMinutes <= band.startMinutes
+    ) {
+      errors.push({ index, code: 'invalid_range' });
+    }
+  }
+
+  return errors;
+}
+
+function parseFixedBands(value: unknown): FixedBand[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const seenIds = new Set<string>();
+  const bands: FixedBand[] = [];
+
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    const label = typeof item.label === 'string' ? item.label.trim() : '';
+    const tone = item.tone;
+    if (!id || !label || seenIds.has(id)) continue;
+    if (tone !== 'neutral' && tone !== 'break') continue;
+    if (
+      !isValidBandMinute(item.startMinutes)
+      || !isValidBandMinute(item.endMinutes)
+      || item.endMinutes <= item.startMinutes
+    ) {
+      continue;
+    }
+    seenIds.add(id);
+    bands.push({
+      id,
+      startMinutes: item.startMinutes,
+      endMinutes: item.endMinutes,
+      label,
+      tone,
+    });
+  }
+
+  return bands.sort((a, b) => (
+    a.startMinutes !== b.startMinutes
+      ? a.startMinutes - b.startMinutes
+      : a.endMinutes - b.endMinutes
+  ));
+}
+
+export function parseTimetableSettings(
+  raw: string | null,
+  statuses: TimetableStatusOption[],
+): TimetableSettings {
+  const fallback = createDefaultTimetableSettings(statuses, 0);
+  if (raw === null) return fallback;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+
+  if (!isRecord(parsed) || parsed.version !== TIMETABLE_SCHEMA_VERSION) {
+    return fallback;
+  }
+
+  const heavyInterruptTemplates = parseHeavyInterruptTemplates(parsed.heavyInterruptTemplates);
+  const fixedBands = parseFixedBands(parsed.fixedBands);
+
+  return {
+    version: TIMETABLE_SCHEMA_VERSION,
+    updatedAt: isNonNegativeFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
+    intakeIssueId: isPositiveInt(parsed.intakeIssueId) ? parsed.intakeIssueId : null,
+    defaultActivityId: isPositiveInt(parsed.defaultActivityId) ? parsed.defaultActivityId : null,
+    startStatusId: isPositiveInt(parsed.startStatusId) ? parsed.startStatusId : null,
+    completeStatusId: isPositiveInt(parsed.completeStatusId) ? parsed.completeStatusId : null,
+    targetStatusIds: normalizeTargetStatusIds(parsed.targetStatusIds, statuses),
+    ...(heavyInterruptTemplates ? { heavyInterruptTemplates } : {}),
+    ...(fixedBands !== undefined ? { fixedBands } : {}),
+  };
+}
+
+function parseSlots(value: unknown): Record<string, TimetableSlot> {
+  if (!isRecord(value)) return {};
+  const slots: Record<string, TimetableSlot> = {};
+
+  for (const entry of Object.values(value)) {
+    if (!isRecord(entry)) continue;
+    if (!isPositiveInt(entry.issueId)) continue;
+    if (!isNonNegativeFinite(entry.startMinutes)) continue;
+    if (typeof entry.durationMinutes !== 'number' || !Number.isFinite(entry.durationMinutes) || entry.durationMinutes <= 0) {
+      continue;
+    }
+    slots[String(entry.issueId)] = {
+      issueId: entry.issueId,
+      startMinutes: entry.startMinutes,
+      durationMinutes: entry.durationMinutes,
+    };
+  }
+
+  return slots;
+}
+
+function parseDailyLogs(value: unknown): Record<string, TimetableDailyLog> {
+  if (!isRecord(value)) return {};
+  const logs: Record<string, TimetableDailyLog> = {};
+
+  for (const [key, entry] of Object.entries(value)) {
+    if (!isRecord(entry)) continue;
+    logs[key] = {
+      unrecordedSeconds: isNonNegativeFinite(entry.unrecordedSeconds) ? entry.unrecordedSeconds : 0,
+      recordedSeconds: isNonNegativeFinite(entry.recordedSeconds) ? entry.recordedSeconds : 0,
+      extensionCount: isNonNegativeInt(entry.extensionCount) ? entry.extensionCount : 0,
+    };
+  }
+
+  return logs;
+}
+
+function parseTimer(value: unknown): TimetableTimerState {
+  const idle: TimetableTimerState = {
+    mode: 'idle',
+    issueId: null,
+    returnIssueId: null,
+    startedAt: null,
+  };
+  if (!isRecord(value) || typeof value.mode !== 'string' || !VALID_TIMER_MODES.has(value.mode)) {
+    return idle;
+  }
+
+  const mode = value.mode as TimetableTimerMode;
+  if (mode === 'idle') return idle;
+
+  const issueId = isPositiveInt(value.issueId) ? value.issueId : null;
+  const startedAt = isNonNegativeFinite(value.startedAt) ? value.startedAt : null;
+  if (issueId === null || startedAt === null) return idle;
+
+  return {
+    mode,
+    issueId,
+    returnIssueId: isPositiveInt(value.returnIssueId) ? value.returnIssueId : null,
+    startedAt,
+  };
+}
+
+function parseExtraIssueIds(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const unique: number[] = [];
+  for (const item of value) {
+    if (isPositiveInt(item) && !unique.includes(item)) {
+      unique.push(item);
+    }
+  }
+  return unique.length > 0 ? unique : undefined;
+}
+
+export function parseTimetableDailyState(
+  raw: string | null,
+  fallbackDate: string,
+): TimetableDailyState {
+  const fallback = createEmptyTimetableDailyState(fallbackDate, 0);
+  if (raw === null) return fallback;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+
+  if (!isRecord(parsed) || parsed.version !== TIMETABLE_SCHEMA_VERSION) {
+    return fallback;
+  }
+
+  const date = typeof parsed.date === 'string' && ISO_DATE_PATTERN.test(parsed.date)
+    ? parsed.date
+    : fallbackDate;
+  const extraIssueIds = parseExtraIssueIds(parsed.extraIssueIds);
+
+  return {
+    version: TIMETABLE_SCHEMA_VERSION,
+    date,
+    updatedAt: isNonNegativeFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
+    slots: parseSlots(parsed.slots),
+    dailyLogs: parseDailyLogs(parsed.dailyLogs),
+    timer: parseTimer(parsed.timer),
+    ...(extraIssueIds ? { extraIssueIds } : {}),
+  };
+}

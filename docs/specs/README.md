@@ -15,6 +15,7 @@ Each specification follows the `spec-author-v2` template (`Goal`, `Non-goals / O
 | Filters, Search, URL Query & Saved Views | [filters-and-saved-views.md](filters-and-saved-views.md) | `BoardIssueFilter`, `boardQuery`, `savedViews`, `savedViewsRepository` |
 | Display Settings, WIP Limits & Aging | [display-settings-and-aging.md](display-settings-and-aging.md) | `preferences`, `preferencesRepository`, `useKanbanPreferences`, `DisplaySettingsPopover` |
 | Work Timer & Time Entry Integration | [work-timer-and-time-entries.md](work-timer-and-time-entries.md) | `WorkTimer`, `timerDomain`, `timerStorage`, `timeEntryOperation` |
+| Timetable & Focus Timer Backend API | [timetable-and-focus-timer.md](timetable-and-focus-timer.md) | `ApiController` (timetable endpoints), `TimetableActivityReader`, `TimetableIntakeIssueValidator`, `TimetableTimeEntryCreator` |
 
 ## Maintenance Rules
 

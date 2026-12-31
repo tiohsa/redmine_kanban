@@ -1,0 +1,282 @@
+// @vitest-environment jsdom
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getJson, HttpError } from '../../infrastructure/api/http';
+import { useTimetableSettings } from '../../application/timetable/useTimetableSettings';
+import type { TimetableStatusOption } from '../../model/timetable/types';
+import { TimetableSettingsModal } from './TimetableSettingsModal';
+
+vi.mock('../../infrastructure/api/http', async () => {
+  const actual = await vi.importActual<typeof import('../../infrastructure/api/http')>('../../infrastructure/api/http');
+  return {
+    ...actual,
+    getJson: vi.fn(),
+  };
+});
+
+const mockedGetJson = vi.mocked(getJson);
+
+const STATUSES: TimetableStatusOption[] = [
+  { id: 1, name: 'New', isClosed: false },
+  { id: 2, name: 'Today', isClosed: false },
+  { id: 3, name: 'Assigned', isClosed: false },
+  { id: 4, name: 'Resolved', isClosed: true },
+];
+
+const LABELS: Record<string, string> = {
+  close: '閉じる',
+  cancel: 'キャンセル',
+  save: '保存',
+  timetable_settings_title: '今日の実行・割り込み設定',
+  timetable_settings_basic_section: '基本設定',
+  timetable_settings_intake_issue: '受け皿チケットID',
+  timetable_settings_intake_placeholder: '例: 9000',
+  timetable_settings_verify: '検証',
+  timetable_settings_verifying: '検証中...',
+  timetable_settings_intake_valid: '有効 (時間管理ON)',
+  timetable_settings_intake_closed: 'クローズ済みのチケットです。',
+  timetable_settings_intake_time_tracking_disabled: 'このプロジェクトでは時間管理モジュールが無効です。',
+  timetable_settings_intake_log_time_denied: 'このチケットに工数を記録する権限がありません。',
+  timetable_settings_intake_not_found: 'チケットが見つからないか、閲覧権限がありません。',
+  timetable_settings_intake_invalid_id: '正の整数のチケットIDを入力してください。',
+  timetable_settings_intake_error: '受け皿チケットの検証に失敗しました。',
+  timetable_settings_default_activity: '既定の作業分類',
+  timetable_settings_activity_unset: 'プロジェクト既定',
+  timetable_settings_activities_loading: '作業分類を読み込み中...',
+  timetable_settings_activities_error: '作業分類の取得に失敗しました。他の設定は保存できます。',
+  timetable_settings_start_status: '開始時ステータス',
+  timetable_settings_complete_status: '完了時ステータス',
+  timetable_settings_status_unset: '未設定（自動遷移なし）',
+  timetable_settings_target_statuses: '左ペイン対象列 (1〜2列)',
+  timetable_settings_target_statuses_hint: '1列以上2列以下で選択してください。',
+};
+
+const DATA_URL = '/projects/demo/kanban/data';
+const USER_ID = 7;
+
+function Harness({ open, onClose = () => {} }: { open: boolean; onClose?: () => void }) {
+  const hook = useTimetableSettings({
+    dataUrl: DATA_URL,
+    userId: USER_ID,
+    statuses: STATUSES,
+    open,
+  });
+  return (
+    <TimetableSettingsModal
+      open={open}
+      labels={LABELS}
+      settings={hook.settings}
+      statuses={STATUSES}
+      activities={hook.activities}
+      activitiesLoading={hook.activitiesLoading}
+      activitiesError={hook.activitiesError}
+      verification={hook.verification}
+      onVerifyIntakeIssue={hook.verifyIntakeIssue}
+      onResetVerification={hook.resetVerification}
+      onSave={hook.saveSettings}
+      onClose={onClose}
+    />
+  );
+}
+
+function renderWithQueryClient(open: boolean, onClose?: () => void) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <Harness open={open} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  return {
+    ...view,
+    queryClient,
+    rerenderOpen: (nextOpen: boolean) => view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <Harness open={nextOpen} onClose={onClose} />
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+describe('TimetableSettingsModal', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mockedGetJson.mockReset();
+    mockedGetJson.mockImplementation(async (url: string) => {
+      if (url.includes('/timetable/activities')) {
+        return {
+          ok: true,
+          activities: [
+            { id: 10, name: '開発', is_default: true },
+            { id: 11, name: 'レビュー', is_default: false },
+          ],
+        };
+      }
+      throw new HttpError(404, { ok: false, error: { code: 'ISSUE_NOT_FOUND' } });
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('does not fetch activities while closed and lazy-fetches only when opened', async () => {
+    const view = renderWithQueryClient(false);
+    expect(mockedGetJson).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    view.rerenderOpen(true);
+    expect(await screen.findByRole('dialog', { name: '今日の実行・割り込み設定' })).toBeTruthy();
+    await waitFor(() => {
+      expect(mockedGetJson).toHaveBeenCalledWith(
+        '/projects/demo/kanban/timetable/activities',
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+    });
+    expect(await screen.findByRole('option', { name: '開発' })).toBeTruthy();
+    expect(screen.getByText('Phase 2')).toBeTruthy();
+  });
+
+  it('verifies a valid intake issue', async () => {
+    mockedGetJson.mockImplementation(async (url: string) => {
+      if (url.includes('/timetable/activities')) return { ok: true, activities: [] };
+      if (url.includes('/timetable/intake_issue/9000')) {
+        return {
+          ok: true,
+          issue: {
+            id: 9000,
+            subject: '割り込み受け皿',
+            project_id: 1,
+            project_name: 'Demo',
+            status_id: 1,
+            is_closed: false,
+            time_tracking_enabled: true,
+            can_log_time: true,
+          },
+        };
+      }
+      throw new HttpError(404, { ok: false });
+    });
+
+    renderWithQueryClient(true);
+    fireEvent.change(screen.getByLabelText('受け皿チケットID'), { target: { value: '9000' } });
+    fireEvent.click(screen.getByRole('button', { name: '検証' }));
+
+    expect((await screen.findByText(/有効 \(時間管理ON\)/)).textContent).toContain('有効 (時間管理ON)');
+  });
+
+  it.each([
+    {
+      name: 'closed issue',
+      payload: { is_closed: true, time_tracking_enabled: true, can_log_time: true },
+      expected: 'クローズ済みのチケットです。',
+    },
+    {
+      name: 'time tracking disabled',
+      payload: { is_closed: false, time_tracking_enabled: false, can_log_time: false },
+      expected: 'このプロジェクトでは時間管理モジュールが無効です。',
+    },
+    {
+      name: 'log_time denied',
+      payload: { is_closed: false, time_tracking_enabled: true, can_log_time: false },
+      expected: 'このチケットに工数を記録する権限がありません。',
+    },
+  ])('reports inline reason for $name', async ({ payload, expected }) => {
+    mockedGetJson.mockImplementation(async (url: string) => {
+      if (url.includes('/timetable/activities')) return { ok: true, activities: [] };
+      return {
+        ok: true,
+        issue: { id: 123, subject: 'Target', project_id: 1, project_name: 'Demo', status_id: 1, ...payload },
+      };
+    });
+
+    renderWithQueryClient(true);
+    fireEvent.change(screen.getByLabelText('受け皿チケットID'), { target: { value: '123' } });
+    fireEvent.click(screen.getByRole('button', { name: '検証' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(expected);
+  });
+
+  it('reports 404 and network errors during intake issue verification', async () => {
+    mockedGetJson.mockImplementation(async (url: string) => {
+      if (url.includes('/timetable/activities')) return { ok: true, activities: [] };
+      if (url.includes('/intake_issue/404')) throw new HttpError(404, { ok: false });
+      throw new Error('network down');
+    });
+
+    renderWithQueryClient(true);
+    fireEvent.change(screen.getByLabelText('受け皿チケットID'), { target: { value: '404' } });
+    fireEvent.click(screen.getByRole('button', { name: '検証' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('チケットが見つからないか、閲覧権限がありません。');
+
+    fireEvent.change(screen.getByLabelText('受け皿チケットID'), { target: { value: '500' } });
+    fireEvent.click(screen.getByRole('button', { name: '検証' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('受け皿チケットの検証に失敗しました。');
+  });
+
+  it('enforces 1 to 2 target columns via toggle chips', async () => {
+    renderWithQueryClient(true);
+    const group = await screen.findByRole('group', { name: '左ペイン対象列 (1〜2列)' });
+    const todayBtn = within(group).getByRole('button', { name: /Today/ });
+    const assignedBtn = within(group).getByRole('button', { name: /Assigned/ });
+    const newBtn = within(group).getByRole('button', { name: /New/ });
+
+    expect(todayBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(todayBtn);
+    expect(todayBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(assignedBtn);
+    expect(assignedBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(newBtn);
+    expect(newBtn.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('handles activities API failure gracefully and still saves settings with empty intake ID', async () => {
+    mockedGetJson.mockRejectedValue(new HttpError(500, { ok: false }));
+    const onClose = vi.fn();
+
+    renderWithQueryClient(true, onClose);
+    expect((await screen.findByRole('alert')).textContent).toContain('作業分類の取得に失敗しました。他の設定は保存できます。');
+
+    fireEvent.change(screen.getByLabelText('開始時ステータス'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('完了時ステータス'), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.intakeIssueId).toBeNull();
+    expect(saved.startStatusId).toBe(3);
+    expect(saved.completeStatusId).toBe(4);
+    expect(saved.targetStatusIds).toEqual([2]);
+  });
+
+  it('persists settings across remount and closes on Escape and backdrop click', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    fireEvent.change(screen.getByLabelText('受け皿チケットID'), { target: { value: '9000' } });
+    fireEvent.change(screen.getByLabelText('既定の作業分類'), { target: { value: '11' } });
+    fireEvent.change(screen.getByLabelText('開始時ステータス'), { target: { value: '3' } });
+    fireEvent.click(within(screen.getByRole('group', { name: '左ペイン対象列 (1〜2列)' })).getByRole('button', { name: /Assigned/ }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    view.unmount();
+
+    const remount = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+    expect((screen.getByLabelText('受け皿チケットID') as HTMLInputElement).value).toBe('9000');
+    expect((screen.getByLabelText('既定の作業分類') as HTMLSelectElement).value).toBe('11');
+    expect((screen.getByLabelText('開始時ステータス') as HTMLSelectElement).value).toBe('3');
+    expect(within(screen.getByRole('group', { name: '左ペイン対象列 (1〜2列)' })).getByRole('button', { name: /Assigned/ }).getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    fireEvent.mouseDown(screen.getByTestId('timetable-settings-backdrop'));
+    expect(onClose).toHaveBeenCalledTimes(3);
+    remount.unmount();
+  });
+});

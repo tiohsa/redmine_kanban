@@ -4,12 +4,12 @@ module RedmineKanban
 
     # Metadata uses the same Redmine permission policy with JSON errors, so a
     # denied request cannot render project names in Redmine's HTML navigation.
-    skip_before_action :authorize, only: [:metadata, :move, :create, :update, :destroy, :bulk_create]
+    skip_before_action :authorize, only: [:metadata, :move, :create, :update, :destroy, :bulk_create, :timetable_activities, :timetable_intake_issue, :timetable_create_time_entry]
     skip_before_action :find_project_by_project_id, only: [:metadata]
     before_action :find_metadata_project, only: [:metadata]
 
     before_action :find_issue, only: [:move, :update, :destroy]
-    before_action :require_view_permission, only: [:index, :bootstrap, :metadata, :entities, :counts, :trackers]
+    before_action :require_view_permission, only: [:index, :bootstrap, :metadata, :entities, :counts, :trackers, :timetable_activities, :timetable_intake_issue, :timetable_create_time_entry]
     before_action :require_move_permission, only: [:move]
     before_action :require_create_permission, only: [:create]
     before_action :require_create_permission, only: [:bulk_create]
@@ -62,6 +62,29 @@ module RedmineKanban
       end
 
       render json: { ok: true, trackers: metadata }
+    end
+
+    def timetable_activities
+      render json: TimetableActivityReader.new(project: @project).read
+    end
+
+    def timetable_intake_issue
+      render_timetable_result(
+        TimetableIntakeIssueValidator.new(
+          user: User.current,
+          permission_policy: permission_policy
+        ).validate(issue_id: params[:id])
+      )
+    end
+
+    def timetable_create_time_entry
+      payload = parameter_hash?(params[:time_entry]) ? params[:time_entry] : params
+      render_timetable_result(
+        TimetableTimeEntryCreator.new(
+          user: User.current,
+          permission_policy: permission_policy
+        ).create(params: payload)
+      )
     end
 
     def move
@@ -262,6 +285,11 @@ module RedmineKanban
     def render_service_result(result)
       result = enforce_mutation_response_limit(result)
       status = result[:ok] ? :ok : (result[:http_status] || :unprocessable_entity)
+      render json: result.except(:http_status), status: status
+    end
+
+    def render_timetable_result(result)
+      status = result[:http_status] || (result[:ok] ? :ok : :unprocessable_entity)
       render json: result.except(:http_status), status: status
     end
 
