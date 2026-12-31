@@ -56,7 +56,12 @@ describe('BoardLayout geometry', () => {
     ['category', 300, 'width', 200, 527],
     ['category', 0, 'width', 260, 647],
     ['category', -1, 'width', 260, 647],
-    ['category', 803, 'none', 260, 647],
+    ['none', 803, 'none', 398, 803],
+    ['category', 803, 'none', 338, 803],
+    ['none', 400, 'none', 260, 527],
+    ['category', 300, 'none', 260, 647],
+    ['category', 0, 'none', 260, 647],
+    ['category', -1, 'none', 260, 647],
   ] as const)('preserves column rounding/gaps: %s, %s, %s', (laneType, width, fitMode, columnWidth, boardWidth) => {
     const { data, state } = makeBoard(laneType);
     const layout = computeLayout(state, data, false, { ...metrics, columnGap: 7 }, width, fitMode);
@@ -64,11 +69,27 @@ describe('BoardLayout geometry', () => {
     expect(layout.boardWidth).toBe(boardWidth);
   });
 
-  it.each(['none', 'category'] as const)('handles zero columns and zero lanes for %s', (laneType) => {
+  it.each([
+    ['none', 1000, 1000],
+    ['category', 880, 1000],
+  ] as const)('expands a single column without a max width cap for %s lane mode', (laneType, columnWidth, boardWidth) => {
+    const { data, state } = makeBoard(laneType);
+    state.columnOrder = [1];
+    const layout = computeLayout(state, data, false, metrics, 1000, 'none');
+    expect(layout.columnWidth).toBe(columnWidth);
+    expect(layout.boardWidth).toBe(boardWidth);
+  });
+
+  it.each([
+    ['none', 'width'],
+    ['category', 'width'],
+    ['none', 'none'],
+    ['category', 'none'],
+  ] as const)('handles zero columns and zero lanes for %s in %s fit mode', (laneType, fitMode) => {
     const { data, state } = makeBoard(laneType);
     state.columnOrder = [];
     state.laneOrder = [];
-    const layout = computeLayout(state, data, true, metrics, 800, 'width');
+    const layout = computeLayout(state, data, true, metrics, 800, fitMode);
     expect(layout).toEqual({
       gridStartX: laneType === 'none' ? 0 : 120, gridWidth: 0,
       headerHeight: 40, columnWidth: 260,
@@ -102,10 +123,12 @@ describe('BoardLayout geometry', () => {
     state.cardsById.set(1, makeIssue(1));
     state.cardsByCell.set(cellKey(1, 'none'), [1]);
     const measureLines = vi.fn((_text: string, width: number) => width < 250 ? 2 : 1);
-    const fixed = computeLayout(state, data, false, metrics, 800, 'none', measureLines, 14);
+    const overflowing = computeLayout(state, data, false, metrics, 500, 'none', measureLines, 14);
+    const expandedNone = computeLayout(state, data, false, metrics, 800, 'none', measureLines, 14);
     const fitted = computeLayout(state, data, false, metrics, 800, 'width', measureLines, 14);
-    expect(measureLines.mock.calls).toEqual([['Issue 1', 215, 14], ['Issue 1', 355, 14]]);
-    expect(fixed.laneLayouts[0].height).toBe(119);
+    expect(measureLines.mock.calls).toEqual([['Issue 1', 215, 14], ['Issue 1', 355, 14], ['Issue 1', 355, 14]]);
+    expect(overflowing.laneLayouts[0].height).toBe(119);
+    expect(expandedNone.laneLayouts[0].height).toBe(102);
     expect(fitted.laneLayouts[0].height).toBe(102);
     expect(metrics.columnWidth).toBe(260);
   });
