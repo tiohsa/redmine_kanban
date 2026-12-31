@@ -1,0 +1,15 @@
+id: no-hollow-assertion-tsx
+valid:
+  - |
+    expect(queryClient.getQueryData(['kanban', 'board'])).toMatchObject({ issues: expect.any(Array) });
+  - |
+    expect(() => fn()).not.toThrow();
+  - |
+    expect(() => validateViewName('', [])).toThrow('saved_views_name_invalid');
+invalid:
+  - |
+    expect(res).toBeDefined();
+  - |
+    expect(() => parse('')).toThrow();
+  - |
+    await expect(createUser({ email: '' })).rejects.toThrow();

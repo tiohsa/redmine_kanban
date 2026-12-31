@@ -482,7 +482,7 @@ test('complete broad candidate catalog does not refetch metadata when project ch
   await chooseProject(page, await labels(page), target.name);
   await boardResponse;
   await expect(page.locator('.rk-canvas-board')).toBeVisible();
-  await page.waitForTimeout(400);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect.poll(() => scopedMetadataRequests.length).toBe(0);
 });
 

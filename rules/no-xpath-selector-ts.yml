@@ -1,0 +1,15 @@
+id: no-xpath-selector-ts
+language: typescript
+severity: error
+message: "Avoid XPath selectors. Prefer getByRole, getByLabel, getByText, or data-testid."
+files:
+  - "e2e/**/*.ts"
+  - "**/*.spec.ts"
+rule:
+  any:
+    - pattern: $OBJ.locator($SEL)
+    - pattern: $OBJ.$($SEL)
+    - pattern: $OBJ.$$($SEL)
+constraints:
+  SEL:
+    regex: "^['\"`]\\s*(xpath=|//|\\(//)"

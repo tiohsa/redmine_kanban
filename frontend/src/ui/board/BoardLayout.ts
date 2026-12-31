@@ -25,14 +25,17 @@ export function computeLayout(
   const columnCount = state.columnOrder.length;
   const gridStartX = data.meta.lane_type === 'none' ? 0 : metrics.laneHeaderWidth;
 
-  // Calculate dynamic column width when fitMode is 'width'
   let columnWidth = metrics.columnWidth;
-  if (fitMode === 'width' && containerWidth > 0 && columnCount > 0) {
+  if (containerWidth > 0 && columnCount > 0) {
     const availableWidth = containerWidth - gridStartX;
     const totalGapWidth = Math.max(0, columnCount - 1) * metrics.columnGap;
     const calculatedWidth = Math.floor((availableWidth - totalGapWidth) / columnCount);
-    // Use the larger of calculated width or minimum width (200px)
-    columnWidth = Math.max(200, calculatedWidth);
+    if (fitMode === 'width') {
+      // Use the larger of calculated width or minimum width (200px)
+      columnWidth = Math.max(200, calculatedWidth);
+    } else {
+      columnWidth = Math.max(metrics.columnWidth, calculatedWidth);
+    }
   }
 
   const gridWidth =

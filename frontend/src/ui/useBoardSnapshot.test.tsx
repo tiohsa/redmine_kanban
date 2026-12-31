@@ -188,7 +188,7 @@ describe('snapshot recovery without a successful cache', () => {
     await waitFor(() => expect(result.current.metadata?.filter_options_complete).toBe(false));
 
     rerender({ statusIds: [], filterScope: emptyFilterScope, projectIds: [1] });
-    await waitFor(() => expect(firstSignal).toBeDefined());
+    await waitFor(() => expect(firstSignal).toBeInstanceOf(AbortSignal));
     rerender({ statusIds: [], filterScope: emptyFilterScope, projectIds: [2] });
     rerender({ statusIds: [], filterScope: emptyFilterScope, projectIds: [2, 3] });
     await waitFor(() => expect(result.current.filterOptionsState).toEqual({ state: 'complete', options: finalOptions.filter_options }));

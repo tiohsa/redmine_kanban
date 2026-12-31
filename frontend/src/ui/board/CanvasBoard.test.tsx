@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from 'react';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardData, Issue } from '../types';
 import { CanvasBoard, makeSubtaskSignature, measureCardHeightCached, type CanvasBoardHandle } from './CanvasBoard';
@@ -118,7 +118,7 @@ function setDevicePixelRatio(value: number) {
   });
 }
 
-function performFullDrag(canvas: HTMLCanvasElement, pointerId: number, startX = 200, endX = 320) {
+function performFullDrag(canvas: HTMLCanvasElement, pointerId: number, startX = 200, endX = 500) {
   fireEvent.pointerDown(canvas, { clientX: startX, clientY: 100, pointerId });
   fireEvent.pointerMove(canvas, { clientX: endX, clientY: 100, pointerId });
   fireEvent.pointerUp(canvas, { clientX: endX, clientY: 100, pointerId });
@@ -324,7 +324,7 @@ afterEach(() => {
     }
 
     expect(context.fillText).toHaveBeenCalledWith('calendar_today', expect.any(Number), expect.any(Number));
-    expect(badge).toBeDefined();
+    expect(badge).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
     if (dueDate) {
       const expectedText = dueDate === '2026-09-18' ? `!${dueDate}` : dueDate;
       expect(context.fillText).toHaveBeenCalledWith(expectedText, expect.any(Number), expect.any(Number));
@@ -460,7 +460,7 @@ afterEach(() => {
     expect(badge.y).toBe(priority.y);
     expect(badge.x + badge.width).toBeLessThan(progress.x);
     const age = context.fillText.mock.calls.find(([text]) => text === '3d');
-    expect(age).toBeDefined();
+    expect(age?.[0]).toBe('3d');
     expect(age![1]).toBeGreaterThan(badge.x + badge.width);
     expect(age![1] + context.measureText('3d').width).toBeLessThan(progress.x);
 
@@ -494,8 +494,8 @@ afterEach(() => {
     const priority = rectMap.priorityBadges.get(issue.id);
     const date = rectMap.dateBadges.get(issue.id);
     const progress = rectMap.progressDonuts.get(issue.id)!;
-    expect(priority).toBeDefined();
-    expect(date).toBeDefined();
+    expect(priority).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
+    expect(date).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
     expect(priority!.x + priority!.width + 8).toBeLessThanOrEqual(date!.x);
     expect(date!.x + date!.width).toBeLessThanOrEqual(progress.x);
     expect(context.fillText).toHaveBeenCalledWith('calendar_today', expect.any(Number), expect.any(Number));
@@ -539,7 +539,7 @@ afterEach(() => {
     const subject = rectMap.cardSubjects.get(issue.id)!;
 
     expect(card.height).toBe(34);
-    expect(subject).toBeDefined();
+    expect(subject).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
     expect(rectMap.priorityBadges.get(issue.id)).toBeUndefined();
     expect(rectMap.dateBadges.get(issue.id)).toBeUndefined();
     expect(rectMap.progressDonuts.get(issue.id)).toBeUndefined();
@@ -747,12 +747,12 @@ afterEach(() => {
     });
 
     fireEvent.pointerDown(canvas, { clientX: 200, clientY: 100, pointerId: 2 });
-    fireEvent.pointerMove(canvas, { clientX: 320, clientY: 100, pointerId: 2 });
+    fireEvent.pointerMove(canvas, { clientX: 500, clientY: 100, pointerId: 2 });
     await waitFor(() => {
       expect(board.style.cursor).toBe('move');
     });
 
-    fireEvent.pointerUp(canvas, { clientX: 320, clientY: 100, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 500, clientY: 100, pointerId: 2 });
     expect(onCommand).toHaveBeenCalledWith({
       type: 'move_issue',
       issueId: 1,
@@ -770,13 +770,13 @@ afterEach(() => {
       expect(board.style.cursor).toBe('default');
     });
 
-    fireEvent.pointerLeave(canvas, { clientX: 320, clientY: 100, pointerId: 2 });
+    fireEvent.pointerLeave(canvas, { clientX: 500, clientY: 100, pointerId: 2 });
     fireEvent.pointerDown(canvas, { clientX: 200, clientY: 100, pointerId: 2 });
-    fireEvent.pointerMove(canvas, { clientX: 320, clientY: 100, pointerId: 2 });
-    fireEvent.pointerUp(canvas, { clientX: 320, clientY: 100, pointerId: 2 });
+    fireEvent.pointerMove(canvas, { clientX: 500, clientY: 100, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 500, clientY: 100, pointerId: 2 });
     expect(onCommand).toHaveBeenCalledTimes(1);
 
-    fireEvent.pointerMove(canvas, { clientX: 320, clientY: 100, pointerId: 2 });
+    fireEvent.pointerMove(canvas, { clientX: 500, clientY: 100, pointerId: 2 });
     await waitFor(() => {
       expect(board.style.cursor).toBe('default');
     });
@@ -810,7 +810,7 @@ afterEach(() => {
     );
 
     expect(board.style.cursor).toBe('default');
-    fireEvent.pointerUp(canvas, { clientX: 320, clientY: 100, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 500, clientY: 100, pointerId: 1 });
     const subject = rectMap.cardSubjects.get(issue.id)!;
     fireEvent.pointerDown(canvas, {
       clientX: subject.x + 2,
@@ -848,8 +848,8 @@ afterEach(() => {
 
     for (const pointerId of [1, 2]) {
       fireEvent.pointerDown(canvas, { clientX: 200, clientY: 100, pointerId });
-      fireEvent.pointerMove(canvas, { clientX: 320, clientY: 100, pointerId });
-      fireEvent.pointerUp(canvas, { clientX: 320, clientY: 100, pointerId });
+      fireEvent.pointerMove(canvas, { clientX: 500, clientY: 100, pointerId });
+      fireEvent.pointerUp(canvas, { clientX: 500, clientY: 100, pointerId });
     }
 
     expect(onCommand).toHaveBeenCalledTimes(2);
@@ -953,18 +953,18 @@ afterEach(() => {
     // The test's RAF stub is a 0ms timeout; flush only that render callback,
     // never all pending timers (which could run fallback A).
     await act(async () => { vi.advanceTimersToNextTimer(); });
-    performFullDrag(canvas, 2, 320, 200);
+    performFullDrag(canvas, 2, 500, 200);
     expect(onCommand).toHaveBeenCalledTimes(2);
 
     await act(async () => { vi.advanceTimersByTime(1500); });
-    performFullDrag(canvas, 3, 320, 200);
+    performFullDrag(canvas, 3, 500, 200);
     expect(onCommand).toHaveBeenCalledTimes(2);
 
     await act(async () => { vi.advanceTimersByTime(499); });
     // Flush the final render callback and then B's own fallback timer.
     await act(async () => { vi.advanceTimersToNextTimer(); });
     await act(async () => { vi.advanceTimersToNextTimer(); });
-    performFullDrag(canvas, 4, 320, 200);
+    performFullDrag(canvas, 4, 500, 200);
     expect(onCommand).toHaveBeenCalledTimes(3);
   });
 
@@ -1065,7 +1065,7 @@ afterEach(() => {
     await waitFor(() => expect(board.style.cursor).toBe('not-allowed'));
 
     const forbiddenCellFills = cellFills.filter(({ x, y, width, height }) => (
-      x === 120 && y === 139 && width === 260 && height === 32
+      x === 120 && y === 139 && width === 340 && height === 32
     ));
     expect(forbiddenCellFills[forbiddenCellFills.length - 1]?.fillStyle).toBe('#ffffff');
 
@@ -1452,7 +1452,7 @@ afterEach(() => {
     expect(assigneeText).not.toBe(longAssignee);
     expect(projectText).not.toBe(longProject);
     expect(context.measureText(assigneeText).width).toBeLessThanOrEqual(80);
-    expect(context.measureText(projectText).width).toBeLessThanOrEqual(195);
+    expect(context.measureText(projectText).width).toBeLessThanOrEqual(335);
   });
 
   it('uses a 2x backing store at DPR 2 while keeping CSS size unchanged', async () => {
@@ -1774,6 +1774,177 @@ describe('CanvasBoard colorTheme', () => {
 
     await waitFor(() => {
       expect(strokeStyles).toContain('#3b4758');
+    });
+  });
+});
+
+describe('CanvasBoard dynamic column width fit', () => {
+  beforeEach(() => {
+    setDevicePixelRatio(1);
+    vi.stubGlobal('PointerEvent', MouseEvent);
+    vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      return window.setTimeout(() => cb(performance.now()), 0);
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      window.clearTimeout(id);
+    });
+
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready: Promise.resolve() },
+    });
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => createCanvasContext());
+
+    Object.defineProperty(HTMLCanvasElement.prototype, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    Object.defineProperty(HTMLCanvasElement.prototype, 'releasePointerCapture', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value() {
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 800,
+          bottom: 600,
+          width: 800,
+          height: 600,
+          toJSON: () => ({}),
+        };
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('expands columns and clamps horizontal scroll to zero when columns are reduced in none fit mode', async () => {
+    const issue = makeIssue(1);
+    const wideData: BoardData = {
+      ...makeBoardData(issue),
+      columns: [
+        { id: 1, name: 'New', is_closed: false, count: 1 },
+        { id: 2, name: 'Doing', is_closed: false, count: 0 },
+        { id: 3, name: 'Review', is_closed: false, count: 0 },
+        { id: 4, name: 'Done', is_closed: true, count: 0 },
+      ],
+    };
+    const wideState = buildBoardState(wideData, wideData.issues, [{ field: 'updated', direction: 'desc' }], new Map());
+    const reducedData = makeBoardData(issue);
+    const reducedState = buildBoardState(reducedData, reducedData.issues, [{ field: 'updated', direction: 'desc' }], new Map());
+    const createOriginalRectMap = hitTestIndex.createRectMap;
+    let latestRectMap = createOriginalRectMap();
+    vi.spyOn(hitTestIndex, 'createRectMap').mockImplementation(() => {
+      latestRectMap = createOriginalRectMap();
+      return latestRectMap;
+    });
+    const boardRef = React.createRef<CanvasBoardHandle>();
+    const onCommand = vi.fn(() => true);
+    const onViewportChange = vi.fn();
+    const props = {
+      canMove: true,
+      canCreate: true,
+      fitMode: 'none' as const,
+      onCommand,
+      onViewportChange,
+      onCreate: vi.fn(),
+      onEdit: vi.fn(),
+      onView: vi.fn(),
+      onDelete: vi.fn(),
+      onEditClick: vi.fn(),
+      labels: wideData.labels,
+    };
+
+    const { container, rerender } = render(<CanvasBoard ref={boardRef} {...props} data={wideData} state={wideState} />);
+    const board = container.querySelector('.rk-canvas-board') as HTMLDivElement;
+    const canvas = container.querySelector('canvas.rk-canvas') as HTMLCanvasElement;
+    await waitFor(() => expect(latestRectMap.cells.get('1:none')?.width).toBe(260));
+    expect(boardRef.current?.dateAnchorPosition({ x: 300, y: 100 })).toEqual({ x: 300, y: 100 });
+
+    fireEvent.wheel(board, { deltaX: 240, deltaY: 0 });
+    await waitFor(() => expect(boardRef.current?.dateAnchorPosition({ x: 300, y: 100 })).toEqual({ x: 60, y: 100 }));
+    const callsBeforeReduce = onViewportChange.mock.calls.length;
+
+    rerender(<CanvasBoard ref={boardRef} {...props} data={reducedData} state={reducedState} labels={reducedData.labels} />);
+    await waitFor(() => expect(latestRectMap.cells.get('1:none')?.width).toBe(400));
+    expect(onViewportChange).toHaveBeenCalledTimes(callsBeforeReduce + 1);
+    expect(boardRef.current?.dateAnchorPosition({ x: 300, y: 100 })).toEqual({ x: 300, y: 100 });
+    expect(latestRectMap.cells.get('1:none')?.x).toBe(0);
+
+    fireEvent.pointerDown(canvas, { clientX: 200, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 500, clientY: 100, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 500, clientY: 100, pointerId: 1 });
+    expect(onCommand).toHaveBeenCalledTimes(1);
+    expect(onCommand).toHaveBeenCalledWith({
+      type: 'move_issue',
+      issueId: 1,
+      statusId: 2,
+      laneId: 'none',
+      assignedToId: null,
+      priorityId: null,
+    });
+  });
+
+  it('uses expanded column width for drag overlay and drop dispatch in none fit mode', async () => {
+    const issue = makeIssue(1);
+    const data = makeBoardData(issue);
+    const state = buildBoardState(data, data.issues, [{ field: 'updated', direction: 'desc' }], new Map());
+    const createOriginalRectMap = hitTestIndex.createRectMap;
+    let latestRectMap = createOriginalRectMap();
+    vi.spyOn(hitTestIndex, 'createRectMap').mockImplementation(() => {
+      latestRectMap = createOriginalRectMap();
+      return latestRectMap;
+    });
+    const roundedRect = vi.spyOn(canvasGeometry, 'roundedRect');
+    const onCommand = vi.fn(() => true);
+
+    const { container } = render(
+      <CanvasBoard
+        data={data}
+        state={state}
+        fitMode="none"
+        canMove
+        canCreate
+        onCommand={onCommand}
+        onCreate={vi.fn()}
+        onEdit={vi.fn()}
+        onView={vi.fn()}
+        onDelete={vi.fn()}
+        onEditClick={vi.fn()}
+        labels={data.labels}
+      />,
+    );
+    const canvas = container.querySelector('canvas.rk-canvas') as HTMLCanvasElement;
+    await waitFor(() => expect(latestRectMap.cells.get('2:none')?.x).toBe(400));
+    const card = latestRectMap.cards.get(issue.id)!;
+    expect(card.width).toBe(376);
+
+    roundedRect.mockClear();
+    fireEvent.pointerDown(canvas, { clientX: card.x + card.width - 2, clientY: card.y + 2, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 500, clientY: card.y + 10, pointerId: 1 });
+    await waitFor(() => expect(roundedRect).toHaveBeenCalledWith(
+      expect.anything(), 480, card.y - 10, 376, card.height, 8,
+    ));
+
+    fireEvent.pointerUp(canvas, { clientX: 500, clientY: card.y + 10, pointerId: 1 });
+    expect(onCommand).toHaveBeenCalledWith({
+      type: 'move_issue',
+      issueId: 1,
+      statusId: 2,
+      laneId: 'none',
+      assignedToId: null,
+      priorityId: null,
     });
   });
 });

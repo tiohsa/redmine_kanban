@@ -54,18 +54,18 @@ module RedmineKanban
 
     def tracker_editable?(issue_or_project)
       return true unless issue_or_project.respond_to?(:editable?)
-      return issue_or_project.editable? unless issue_or_project.respond_to?(:project_id) && issue_or_project.respond_to?(:tracker_id)
+      return issue_or_project.editable?(@user) unless issue_or_project.respond_to?(:project_id) && issue_or_project.respond_to?(:tracker_id)
 
       key = [issue_or_project.project_id, issue_or_project.tracker_id, issue_or_project.author_id]
-      @editable_cache.fetch(key) { @editable_cache[key] = issue_or_project.editable? }
+      @editable_cache.fetch(key) { @editable_cache[key] = issue_or_project.editable?(@user) }
     end
 
     def tracker_deletable?(issue_or_project)
       return true unless issue_or_project.respond_to?(:deletable?)
-      return issue_or_project.deletable? unless issue_or_project.respond_to?(:project_id) && issue_or_project.respond_to?(:tracker_id)
+      return issue_or_project.deletable?(@user) unless issue_or_project.respond_to?(:project_id) && issue_or_project.respond_to?(:tracker_id)
 
       key = [issue_or_project.project_id, issue_or_project.tracker_id]
-      @deletable_cache.fetch(key) { @deletable_cache[key] = issue_or_project.deletable? }
+      @deletable_cache.fetch(key) { @deletable_cache[key] = issue_or_project.deletable?(@user) }
     end
   end
 end

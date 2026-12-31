@@ -13,10 +13,10 @@ module RedmineKanban
 
     def update_children_priority!(issue, priority_id)
       issue.children.each do |child|
-        return I18n.t('redmine_kanban.error_subtask_update_forbidden', id: child.id) unless child.editable?
+        return I18n.t('redmine_kanban.error_subtask_update_forbidden', id: child.id) unless child.editable?(@user)
 
         child.init_journal(@user)
-        child.safe_attributes = { 'priority_id' => priority_id }
+        child.send(:safe_attributes=, { 'priority_id' => priority_id }, @user)
         unless child.save
           return child.errors.full_messages.join(', ')
         end

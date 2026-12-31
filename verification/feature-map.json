@@ -24,7 +24,9 @@
       ],
       "checks": [
         "e2e/tests/kanban-snapshot.spec.js",
-        "e2e/tests/kanban-large-snapshot.spec.js"
+        "e2e/tests/kanban-large-snapshot.spec.js",
+        "e2e/tests/kanban-api-contracts.spec.js",
+        "e2e/tests/kanban-permissions.spec.js"
       ]
     },
     {
@@ -47,6 +49,7 @@
       ],
       "checks": [
         "e2e/tests/kanban-move-refresh.spec.js",
+        "e2e/tests/kanban-category-swimlanes.spec.js",
         "frontend/src/ui/board/dropEligibility.test.ts",
         "frontend/src/ui/board/CanvasPointerController.test.ts",
         "frontend/src/ui/board/CanvasBoard.test.tsx"
@@ -82,6 +85,7 @@
       ],
       "checks": [
         "e2e/tests/kanban-recovery-views.spec.js",
+        "e2e/tests/kanban-api-contracts.spec.js",
         "frontend/src/ui/savedViews.multitab.test.tsx"
       ]
     },
@@ -112,6 +116,7 @@
       ],
       "checks": [
         "e2e/tests/kanban-recovery-views.spec.js",
+        "e2e/tests/kanban-display-settings.spec.js",
         "frontend/src/ui/App.displaySettings.test.tsx",
         "frontend/src/ui/board/CanvasRenderer.test.ts"
       ]
@@ -146,7 +151,9 @@
       ],
       "checks": [
         "e2e/tests/kanban-issue-dialog.spec.js",
-        "e2e/tests/kanban-native-mutation.spec.js"
+        "e2e/tests/kanban-native-mutation.spec.js",
+        "e2e/tests/kanban-display-settings.spec.js",
+        "e2e/tests/kanban-api-contracts.spec.js"
       ]
     },
     {
@@ -171,7 +178,8 @@
       "checks": [
         "frontend/src/ui/useIssueMutation.test.tsx",
         "frontend/src/ui/hooks/useBulkSubtaskMutation.test.tsx",
-        "e2e/tests/kanban-move-overlap.spec.js"
+        "e2e/tests/kanban-move-overlap.spec.js",
+        "e2e/tests/kanban-mutations-bulk.spec.js"
       ]
     },
     {
@@ -194,7 +202,8 @@
         "Physical deletion and scope eviction are distinct. Recreating uses displayed fields and creates a new issue ID."
       ],
       "checks": [
-        "frontend/src/ui/useKanbanActions.test.tsx"
+        "frontend/src/ui/useKanbanActions.test.tsx",
+        "e2e/tests/kanban-delete-recreate.spec.js"
       ]
     },
     {

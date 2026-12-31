@@ -1,0 +1,12 @@
+# Guardrail & architecture governance paths
+# Update @OWNER to the appropriate maintainer handle(s) for your repository.
+/AGENTS.md
+/ARCHITECTURE.md
+/agents/rules/
+/frontend/eslint.config.js
+/frontend/scripts/architecture-*
+/sgconfig.yml
+/rules/
+/rule-tests/
+/verification/
+/.githooks/

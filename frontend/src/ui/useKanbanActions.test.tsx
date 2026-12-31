@@ -801,7 +801,7 @@ describe('useKanbanActions snapshot-invalidated success', () => {
     await act(async () => { result.current.moveIssue(1, 2); });
     await waitFor(() => expect(setIframeTimeEntryOperation).toHaveBeenCalledWith(expect.objectContaining({ origin: 'time_entry_on_close', issueId: 1 })));
     expect(resetQueries).not.toHaveBeenCalled();
-    expect(queryClient.getQueryData<BoardData>(['kanban', 'board'])).toBeDefined();
+    expect(queryClient.getQueryData<BoardData>(['kanban', 'board'])).toMatchObject({ issues: expect.any(Array) });
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     expect(vi.mocked(globalThis.fetch).mock.calls[0][0]).toContain('filter_q=needle');
   });

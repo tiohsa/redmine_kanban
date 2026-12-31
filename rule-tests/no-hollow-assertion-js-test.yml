@@ -1,0 +1,15 @@
+id: no-hollow-assertion-js
+valid:
+  - |
+    expect(response.status()).toBe(201);
+  - |
+    expect(() => fn()).not.toThrow();
+  - |
+    await expect(cancelOrder('1')).rejects.toThrow('order_shipped');
+invalid:
+  - |
+    expect(res).toBeDefined();
+  - |
+    expect(() => parse('')).toThrow();
+  - |
+    await expect(createUser({ email: '' })).rejects.toThrow();

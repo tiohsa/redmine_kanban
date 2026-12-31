@@ -50,6 +50,70 @@ native_membership = Member.find_or_initialize_by(project: native_project, user: 
 native_membership.roles = native_membership.roles | [assignable_role]
 native_membership.save!
 
+# Categories for category swimlane E2E tests (does not alter issue count).
+IssueCategory.find_or_create_by!(project: native_project, name: 'Kanban Cat A')
+IssueCategory.find_or_create_by!(project: native_project, name: 'Kanban Cat B')
+
+# Dedicated private project and non-admin RBAC roles/users for permission E2E tests.
+# Roles are intentionally non-assignable so existing assignable lanes remain unchanged.
+private_project = Project.find_or_initialize_by(identifier: 'kanban-private')
+private_project.name = 'Kanban Private E2E'
+private_project.is_public = false
+private_project.enabled_module_names = required_modules
+private_project.save!
+private_project.trackers << tracker unless private_project.trackers.exists?(tracker.id)
+
+private_admin_membership = Member.find_or_initialize_by(project: private_project, user: admin)
+private_admin_membership.roles = private_admin_membership.roles | [assignable_role]
+private_admin_membership.save!
+
+Issue.find_or_create_by!(
+  project: private_project,
+  subject: 'Kanban Private E2E issue'
+) do |issue|
+  issue.author = admin
+  issue.tracker = tracker
+  issue.status = status
+end
+
+readonly_role = Role.find_or_initialize_by(name: 'Kanban ReadOnly')
+readonly_role.builtin = 0
+readonly_role.assignable = false
+readonly_role.permissions = [:view_issues, :view_redmine_kanban]
+readonly_role.save!
+
+noboard_role = Role.find_or_initialize_by(name: 'Kanban NoBoard')
+noboard_role.builtin = 0
+noboard_role.assignable = false
+noboard_role.permissions = [:view_issues]
+noboard_role.save!
+
+{
+  'kanban_viewer' => { mail: 'kanban_viewer@example.com', role: readonly_role },
+  'kanban_noboard' => { mail: 'kanban_noboard@example.com', role: noboard_role },
+  'kanban_outsider' => { mail: 'kanban_outsider@example.com', role: nil },
+}.each do |login, attrs|
+  user = User.find_or_initialize_by(login: login)
+  if user.new_record?
+    user.firstname = login.split('_').first.capitalize
+    user.lastname = login.split('_').last.capitalize
+    user.mail = attrs[:mail]
+    user.admin = false
+    user.language = 'en'
+    user.status = User::STATUS_ACTIVE
+  end
+  user.password = password
+  user.password_confirmation = password
+  user.must_change_passwd = false if user.respond_to?(:must_change_passwd=)
+  user.save!
+
+  next unless attrs[:role]
+
+  membership = Member.find_or_initialize_by(project: private_project, user: user)
+  membership.roles = [attrs[:role]]
+  membership.save!
+end
+
 native_parent_issue = Issue.find_or_create_by!(
   project: native_project,
   subject: 'Kanban E2E parent issue'

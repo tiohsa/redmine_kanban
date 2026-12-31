@@ -1,0 +1,12 @@
+id: no-hollow-assertion-js
+language: javascript
+severity: error
+message: "Avoid hollow assertions (toBeDefined() or bare toThrow()). Assert concrete values, state transitions, format patterns, or specific error types/messages."
+files:
+  - "e2e/**/*.js"
+  - "**/*.spec.js"
+rule:
+  any:
+    - pattern: expect($$$ACTUAL).toBeDefined()
+    - pattern: expect($$$ACTUAL).toThrow()
+    - pattern: expect($$$ACTUAL).rejects.toThrow()
