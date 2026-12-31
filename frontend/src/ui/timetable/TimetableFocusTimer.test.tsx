@@ -445,4 +445,59 @@ describe('TimetableFocusTimer integration', () => {
       );
     });
   });
+
+  it('shows Record & stop without return/duplicate button when stopping light interruption and transitions to idle', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
+    const bar = screen.getByTestId('timetable-timer-bar');
+    fireEvent.click(within(bar).getByRole('button', { name: '停止' }));
+
+    expect(screen.getByRole('button', { name: '記録して停止' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '記録して #10 に戻る' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '記録だけして停止' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '記録して停止' }));
+    await waitFor(() => {
+      expect(mockedPostJson).toHaveBeenCalledWith(
+        '/projects/demo/kanban/timetable/time_entries',
+        expect.objectContaining({ issue_id: 9000, spent_on: TODAY }),
+      );
+    });
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+    expect(JSON.parse(localStorage.getItem(DAILY_KEY)!).dailyLogs['9000'].unrecordedSeconds).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
+    fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '停止' }));
+    fireEvent.keyDown(screen.getByLabelText('メモ（任意）'), { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(mockedPostJson).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+  });
+
+  it('transitions to idle after retrying a failed light_interruption_stop submission', async () => {
+    mockedPostJson
+      .mockRejectedValueOnce(new HttpError(500, { ok: false, message: 'Server error' }))
+      .mockResolvedValueOnce({ ok: true, time_entry: { id: 7 } });
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
+    fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '停止' }));
+    fireEvent.change(screen.getByLabelText('メモ（任意）'), { target: { value: '保持メモ' } });
+    fireEvent.click(screen.getByRole('button', { name: '記録して停止' }));
+
+    const retryButton = await screen.findByRole('button', { name: '再試行' });
+    expect((screen.getByLabelText('メモ（任意）') as HTMLInputElement).value).toBe('保持メモ');
+    expect(screen.queryByRole('button', { name: '記録だけして停止' })).toBeNull();
+
+    fireEvent.click(retryButton);
+    await waitFor(() => {
+      expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+    });
+    expect(JSON.parse(localStorage.getItem(DAILY_KEY)!).dailyLogs['9000'].unrecordedSeconds).toBe(0);
+  });
 });

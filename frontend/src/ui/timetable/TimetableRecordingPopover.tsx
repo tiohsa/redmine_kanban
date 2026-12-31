@@ -28,6 +28,10 @@ function resolvePopoverTitle(popover: RecordingPopoverState, labels: Record<stri
   return (labels.timetable_record_title_interruption ?? 'End interruption: #%{id}').replace('%{id}', String(popover.issueId));
 }
 
+function hasReturnTransition(popover: RecordingPopoverState): boolean {
+  return popover.mode === 'light_interruption_return' && popover.returnIssueId !== null;
+}
+
 function resolvePrimaryLabel(popover: RecordingPopoverState, labels: Record<string, string>): string {
   if (popover.error) {
     return labels.timetable_record_retry ?? 'Retry';
@@ -38,20 +42,23 @@ function resolvePrimaryLabel(popover: RecordingPopoverState, labels: Record<stri
   if (popover.mode === 'bulk') {
     return labels.timetable_record_record_and_next ?? 'Record & next';
   }
-  if (popover.returnIssueId !== null) {
+  if (hasReturnTransition(popover)) {
     return (labels.timetable_record_return_and_record ?? 'Record & return to #%{id}').replace('%{id}', String(popover.returnIssueId));
   }
   return labels.timetable_record_stop_and_record ?? 'Record & stop';
 }
 
-function resolveSecondaryLabel(popover: RecordingPopoverState, labels: Record<string, string>): string {
+function resolveSecondaryLabel(popover: RecordingPopoverState, labels: Record<string, string>): string | null {
   if (popover.mode === 'complete') {
     return labels.timetable_record_complete_without_record ?? 'Complete without recording';
   }
   if (popover.mode === 'bulk') {
     return labels.timetable_record_skip ?? 'Skip';
   }
-  return labels.timetable_record_record_only_stop ?? 'Record only & stop';
+  if (hasReturnTransition(popover)) {
+    return labels.timetable_record_record_only_stop ?? 'Record only & stop';
+  }
+  return null;
 }
 
 export function TimetableRecordingPopover({
@@ -226,14 +233,16 @@ export function TimetableRecordingPopover({
           >
             {primaryLabel}
           </button>
-          <button
-            type="button"
-            className="rk-btn"
-            disabled={popover.submitting}
-            onClick={() => { void onSecondaryAction(); }}
-          >
-            {secondaryLabel}
-          </button>
+          {secondaryLabel !== null ? (
+            <button
+              type="button"
+              className="rk-btn"
+              disabled={popover.submitting}
+              onClick={() => { void onSecondaryAction(); }}
+            >
+              {secondaryLabel}
+            </button>
+          ) : null}
         </div>
 
         <div className="rk-timetable-popover-footer">

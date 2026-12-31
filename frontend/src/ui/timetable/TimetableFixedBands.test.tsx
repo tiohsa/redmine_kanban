@@ -62,6 +62,13 @@ const LABELS: Record<string, string> = {
   timetable_bands_delete: '削除',
   timetable_bands_error_empty_label: 'すべての固定枠にラベルを入力してください。',
   timetable_bands_error_invalid_range: '終了時刻は開始時刻より後（09:00–18:00）にしてください。',
+  timetable_band_default_morning_triage: '朝トリアージ・連絡枠',
+  timetable_band_default_buffer_1: 'バッファ①（吸収・雑務）',
+  timetable_band_default_lunch_break: '昼休憩',
+  timetable_band_default_afternoon_triage: '運用トリアージ②',
+  timetable_band_default_buffer_2: 'バッファ②（延長・障害吸収）',
+  timetable_band_default_wrap_up: '振り返り・巻き取り枠',
+  timetable_band_default_spare_margin: '予備余白',
 };
 
 const STATUSES: TimetableStatusOption[] = [{ id: 1, name: 'Today', isClosed: false }];
@@ -244,5 +251,55 @@ describe('TimetableFixedBands', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     expect(document.querySelectorAll('.rk-timetable-band')).toHaveLength(7);
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!).fixedBands).toHaveLength(7);
+    expect(screen.getByText(/09:00–09:45 朝トリアージ・連絡枠/)).toBeTruthy();
+    expect(screen.getByText(/12:00–13:00 昼休憩/)).toBeTruthy();
+  });
+
+  it('uses English default fixed-band labels when English labels are provided', () => {
+    const englishLabels: Record<string, string> = {
+      ...LABELS,
+      timetable_band_default_morning_triage: 'Morning triage & comms',
+      timetable_band_default_buffer_1: 'Buffer 1 (overflow & admin)',
+      timetable_band_default_lunch_break: 'Lunch break',
+      timetable_band_default_afternoon_triage: 'Afternoon triage',
+      timetable_band_default_buffer_2: 'Buffer 2 (overrun & incidents)',
+      timetable_band_default_wrap_up: 'Wrap-up & review',
+      timetable_band_default_spare_margin: 'Spare margin',
+    };
+    render(
+      <TimetableExecutionView
+        data={{ ...BOARD, labels: englishLabels }}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [1],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onOpenHelp={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onAddExtraIssue={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/09:00–09:45 Morning triage & comms/)).toBeTruthy();
+    expect(screen.getByText(/12:00–13:00 Lunch break/)).toBeTruthy();
+    expect(screen.queryByText(/朝トリアージ|昼休憩/)).toBeNull();
   });
 });

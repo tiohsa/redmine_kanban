@@ -14,10 +14,11 @@ export function formatMinutesAsTime(minutes: number): string {
   return `${String(hours).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
-export function formatSlotTimeRange(slot: TimetableSlot): string {
+export function formatSlotTimeRange(slot: TimetableSlot, minutesTemplate = '%{minutes}m'): string {
   const startLabel = formatMinutesAsTime(slot.startMinutes);
   const endLabel = formatMinutesAsTime(slot.startMinutes + slot.durationMinutes);
-  return `${startLabel}–${endLabel} (${slot.durationMinutes}分)`;
+  const durationLabel = minutesTemplate.replace('%{minutes}', String(slot.durationMinutes));
+  return `${startLabel}–${endLabel} (${durationLabel})`;
 }
 
 function layoutCluster(cluster: TimetableSlot[]): TimelineSlotLayoutItem[] {

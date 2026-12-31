@@ -412,7 +412,14 @@ module RedmineKanban
       timetable_bands_tone_break: "redmine_kanban.label_timetable_bands_tone_break",
       timetable_bands_delete: "redmine_kanban.label_timetable_bands_delete",
       timetable_bands_error_empty_label: "redmine_kanban.label_timetable_bands_error_empty_label",
-      timetable_bands_error_invalid_range: "redmine_kanban.label_timetable_bands_error_invalid_range"
+      timetable_bands_error_invalid_range: "redmine_kanban.label_timetable_bands_error_invalid_range",
+      timetable_band_default_morning_triage: "redmine_kanban.label_timetable_band_default_morning_triage",
+      timetable_band_default_buffer_1: "redmine_kanban.label_timetable_band_default_buffer_1",
+      timetable_band_default_lunch_break: "redmine_kanban.label_timetable_band_default_lunch_break",
+      timetable_band_default_afternoon_triage: "redmine_kanban.label_timetable_band_default_afternoon_triage",
+      timetable_band_default_buffer_2: "redmine_kanban.label_timetable_band_default_buffer_2",
+      timetable_band_default_wrap_up: "redmine_kanban.label_timetable_band_default_wrap_up",
+      timetable_band_default_spare_margin: "redmine_kanban.label_timetable_band_default_spare_margin"
     }.freeze
 
     def self.build

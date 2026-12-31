@@ -53,6 +53,7 @@ const LABELS: Record<string, string> = {
   timetable_record_minutes_chip: '%{minutes}分',
   timetable_record_comment_placeholder: 'メモ（任意）',
   timetable_record_return_and_record: '記録して #%{id} に戻る',
+  timetable_record_stop_and_record: '記録して停止',
   timetable_record_record_only_stop: '記録だけして停止',
   timetable_record_record_and_next: '記録して次へ',
   timetable_record_skip: 'スキップ',
@@ -296,6 +297,7 @@ describe('TimetableRetryQueue', () => {
     const dialog = screen.getByRole('dialog', { name: '未送信の作業時間' });
     expect(within(dialog).getByText('First memo')).toBeTruthy();
     expect(within(dialog).getByText('Second memo')).toBeTruthy();
+    expect(within(dialog).getByText('15分 / 0.25 h')).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'すべて再送' }));
     expect(mockedPostJson).toHaveBeenCalledTimes(1);
@@ -317,6 +319,50 @@ describe('TimetableRetryQueue', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '削除' }));
     expect(within(dialog).getByText('未送信の作業時間はありません。')).toBeTruthy();
     expect(JSON.parse(localStorage.getItem(RETRY_KEY)!).entries).toEqual([]);
+  });
+
+  it('formats retry queue duration using English minutes template and stashes light_interruption_stop to idle', async () => {
+    const view = render(
+      <TimetableRetryQueueModal
+        entries={[{
+          id: 'r-en',
+          issueId: 10,
+          issueLabel: '#10 Main Task',
+          hours: 0.25,
+          minutes: 15,
+          comments: 'English memo',
+          activityId: 5,
+          spentOn: TODAY,
+          createdAt: 100,
+          lastError: 'timeout',
+        }]}
+        sending={false}
+        sendingEntryId={null}
+        labels={{ timetable_record_minutes_chip: '%{minutes}m' }}
+        onRetryOne={() => {}}
+        onRetryAll={() => {}}
+        onRemove={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByText('15m / 0.25 h')).toBeTruthy();
+    expect(screen.queryByText(/分/)).toBeNull();
+    view.unmount();
+
+    mockedPostJson.mockRejectedValueOnce(new HttpError(500, { ok: false, message: 'Server error' }));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
+    fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '停止' }));
+    fireEvent.click(screen.getByRole('button', { name: '記録して停止' }));
+
+    const stashButton = await screen.findByRole('button', { name: 'ローカルに退避して戻る' });
+    fireEvent.click(stashButton);
+
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+    const daily = JSON.parse(localStorage.getItem(DAILY_KEY)!);
+    expect(daily.dailyLogs['9000']?.unrecordedSeconds ?? 0).toBe(0);
+    expect(JSON.parse(localStorage.getItem(RETRY_KEY)!).entries).toHaveLength(1);
   });
 
   it('skips duplicate POST when another tab already sent or removed the entry before resend', async () => {

@@ -376,7 +376,7 @@ export function useTimetableFocusTimer({
         mode,
         issueId,
         issueLabel: resolveIssueLabel(issueId),
-        returnIssueId: dailyState.timer.returnIssueId,
+        returnIssueId: mode === 'light_interruption_return' ? dailyState.timer.returnIssueId : null,
         snapshotSeconds,
         selectedMinutes: roundUpToFiveMinutes(snapshotSeconds),
         comments: '',

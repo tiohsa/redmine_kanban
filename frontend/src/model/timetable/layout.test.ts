@@ -14,10 +14,10 @@ describe('timetable layout formatting', () => {
     expect(formatMinutesAsTime(-15)).toBe('00:00');
   });
 
-  it('formats slot ranges with an en-dash and Japanese duration label', () => {
-    expect(formatSlotTimeRange({ issueId: 1, startMinutes: 585, durationMinutes: 90 })).toBe(
-      '09:45–11:15 (90分)',
-    );
+  it('formats slot ranges with an en-dash and configurable duration template', () => {
+    const slot = { issueId: 1, startMinutes: 585, durationMinutes: 90 };
+    expect(formatSlotTimeRange(slot)).toBe('09:45–11:15 (90m)');
+    expect(formatSlotTimeRange(slot, '%{minutes}分')).toBe('09:45–11:15 (90分)');
   });
 });
 

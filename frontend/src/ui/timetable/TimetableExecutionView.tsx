@@ -256,7 +256,7 @@ export function TimetableExecutionView({
     () => computeTimelineSlotLayout(dailyState.slots),
     [dailyState.slots],
   );
-  const fixedBands = useMemo(() => resolveEffectiveFixedBands(settings), [settings]);
+  const fixedBands = useMemo(() => resolveEffectiveFixedBands(settings, labels), [labels, settings]);
 
   const toggleSubtasks = (issueId: number) => {
     setExpandedIssueIds((previous) => {
@@ -974,7 +974,7 @@ export function TimetableExecutionView({
                                 ▶
                               </button>
                             ) : null}
-                            <span className="rk-timetable-slot-time">{formatSlotTimeRange(slot)}</span>
+                            <span className="rk-timetable-slot-time">{formatSlotTimeRange(slot, labels.timetable_record_minutes_chip)}</span>
                             <button
                               type="button"
                               className="rk-timetable-slot-remove"

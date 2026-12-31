@@ -6,10 +6,10 @@ import {
   type TimetableSettingsDraft,
 } from '../../application/timetable/useTimetableSettings';
 import {
-  DEFAULT_FIXED_BANDS,
   TIMELINE_END_MINUTES,
   TIMELINE_SNAP_MINUTES,
   TIMELINE_START_MINUTES,
+  resolveDefaultFixedBands,
 } from '../../model/timetable/defaults';
 import {
   resolveEffectiveFixedBands,
@@ -155,7 +155,7 @@ function TimetableSettingsForm({
   const [templates, setTemplates] = useState<EditableTemplate[]>(() => toEditableTemplates(settings.heavyInterruptTemplates));
   const [templateEditorOpen, setTemplateEditorOpen] = useState(false);
   const [templateError, setTemplateError] = useState<string | null>(null);
-  const [fixedBands, setFixedBands] = useState<FixedBand[]>(() => resolveEffectiveFixedBands(settings).map((band) => ({ ...band })));
+  const [fixedBands, setFixedBands] = useState<FixedBand[]>(() => resolveEffectiveFixedBands(settings, labels).map((band) => ({ ...band })));
   const [fixedBandsDirty, setFixedBandsDirty] = useState(false);
   const [bandEditorOpen, setBandEditorOpen] = useState(false);
   const [bandError, setBandError] = useState<string | null>(null);
@@ -273,7 +273,7 @@ function TimetableSettingsForm({
   const resetBands = () => {
     setBandError(null);
     setFixedBandsDirty(true);
-    setFixedBands(DEFAULT_FIXED_BANDS.map((band) => ({ ...band })));
+    setFixedBands(resolveDefaultFixedBands(labels));
   };
 
   const handleSubmit = (event: React.FormEvent) => {

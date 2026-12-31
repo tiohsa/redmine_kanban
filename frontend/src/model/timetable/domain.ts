@@ -1,5 +1,4 @@
 import {
-  DEFAULT_FIXED_BANDS,
   DEFAULT_SLOT_DURATION_MINUTES,
   MAX_TARGET_STATUSES,
   MIN_SLOT_DURATION_MINUTES,
@@ -9,6 +8,7 @@ import {
   TIMELINE_START_MINUTES,
   createDefaultTimetableSettings,
   createEmptyTimetableDailyState,
+  resolveDefaultFixedBands,
   resolveDefaultTargetStatusIds,
 } from './defaults';
 import {
@@ -24,7 +24,7 @@ import {
   type TimetableTimerState,
 } from './types';
 
-export { resolveDefaultTargetStatusIds };
+export { resolveDefaultFixedBands, resolveDefaultTargetStatusIds };
 
 const VALID_TIMER_MODES: ReadonlySet<string> = new Set<TimetableTimerMode>([
   'idle',
@@ -112,6 +112,7 @@ export function resizeSlot(
 
   const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, TIMELINE_END_MINUTES - existing.startMinutes);
   const clampedDuration = clamp(snapToQuarterHour(nextDurationMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
+  if (clampedDuration === existing.durationMinutes) return state;
 
   return {
     ...state,
@@ -303,8 +304,11 @@ const isValidBandMinute = (value: unknown): value is number =>
   && value <= TIMELINE_END_MINUTES
   && value % TIMELINE_SNAP_MINUTES === 0;
 
-export function resolveEffectiveFixedBands(settings: TimetableSettings): FixedBand[] {
-  return settings.fixedBands !== undefined ? settings.fixedBands : [...DEFAULT_FIXED_BANDS];
+export function resolveEffectiveFixedBands(
+  settings: TimetableSettings,
+  labels?: Record<string, string>,
+): FixedBand[] {
+  return settings.fixedBands !== undefined ? settings.fixedBands : resolveDefaultFixedBands(labels);
 }
 
 export function validateFixedBands(bands: FixedBand[]): FixedBandValidationError[] {

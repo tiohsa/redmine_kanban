@@ -33,6 +33,7 @@ export function TimetableRetryQueueModal({
     : (labels.timetable_retry_resend_all ?? 'Resend all');
   const deleteLabel = labels.timetable_retry_delete ?? 'Delete';
   const closeLabel = labels.close ?? 'Close';
+  const minutesTemplate = labels.timetable_record_minutes_chip ?? '%{minutes}m';
 
   return (
     <div
@@ -98,7 +99,7 @@ export function TimetableRetryQueueModal({
                   </div>
                   <div className="rk-timetable-retry-item-meta">
                     <span>#{entry.issueId}</span>
-                    <span>{entry.minutes}分 / {entry.hours} h</span>
+                    <span>{minutesTemplate.replace('%{minutes}', String(entry.minutes))} / {entry.hours} h</span>
                   </div>
                   {entry.comments ? (
                     <div className="rk-timetable-retry-item-comment">{entry.comments}</div>

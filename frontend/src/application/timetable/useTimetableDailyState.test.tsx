@@ -64,4 +64,89 @@ describe('useTimetableDailyState', () => {
       durationMinutes: 30,
     });
   });
+
+  it('skips localStorage writes when resize snaps or clamps to the same duration', () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const { result } = renderHook(() => useTimetableDailyState({
+      dataUrl: DATA_URL,
+      userId: 7,
+      today: TODAY,
+    }));
+
+    act(() => {
+      result.current.placeOrMove(10, 600, 30);
+    });
+    const updatedAtBefore = result.current.state.updatedAt;
+    setItemSpy.mockClear();
+
+    act(() => {
+      result.current.resize(10, 34);
+    });
+
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(result.current.state.updatedAt).toBe(updatedAtBefore);
+    expect(result.current.state.slots['10'].durationMinutes).toBe(30);
+  });
+
+  it('defers clean previous-day auto-reset writes out of render under React.StrictMode', () => {
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: '2026-12-30',
+      updatedAt: 100,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: { '10': { unrecordedSeconds: 0, recordedSeconds: 600, extensionCount: 0 } },
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const writesDuringRender: number[] = [];
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <React.StrictMode>{children}</React.StrictMode>
+    );
+    const { result, rerender } = renderHook(
+      ({ today }) => {
+        const writesBeforeRender = setItemSpy.mock.calls.length;
+        const hook = useTimetableDailyState({ dataUrl: DATA_URL, userId: 7, today });
+        writesDuringRender.push(setItemSpy.mock.calls.length - writesBeforeRender);
+        return hook;
+      },
+      { initialProps: { today: TODAY }, wrapper },
+    );
+
+    expect(writesDuringRender.length).toBeGreaterThan(0);
+    expect(writesDuringRender.every((count) => count === 0)).toBe(true);
+    expect(result.current.state.date).toBe(TODAY);
+    expect(result.current.state.slots).toEqual({});
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem(DAILY_KEY) || '{}').date).toBe(TODAY);
+
+    setItemSpy.mockClear();
+    writesDuringRender.length = 0;
+    rerender({ today: '2027-01-01' });
+    expect(writesDuringRender.length).toBeGreaterThan(0);
+    expect(writesDuringRender.every((count) => count === 0)).toBe(true);
+    expect(result.current.state.date).toBe('2027-01-01');
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+    setItemSpy.mockClear();
+    writesDuringRender.length = 0;
+    const staleClean = JSON.stringify({
+      version: 1,
+      date: '2026-12-31',
+      updatedAt: Date.now() + 10_000,
+      slots: { '20': { issueId: 20, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    });
+    act(() => {
+      localStorage.setItem(DAILY_KEY, staleClean);
+      setItemSpy.mockClear();
+      window.dispatchEvent(new StorageEvent('storage', { key: DAILY_KEY, newValue: staleClean }));
+    });
+    expect(writesDuringRender.length).toBeGreaterThan(0);
+    expect(writesDuringRender.every((count) => count === 0)).toBe(true);
+    expect(result.current.state.date).toBe('2027-01-01');
+    expect(result.current.state.slots).toEqual({});
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+  });
 });

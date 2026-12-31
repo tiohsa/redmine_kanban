@@ -15,15 +15,36 @@ export const RECOMMENDED_MAX_SLOT_DURATION_MINUTES = 90;
 export const MIN_TARGET_STATUSES = 1;
 export const MAX_TARGET_STATUSES = 2;
 
+export const DEFAULT_FIXED_BAND_LABEL_KEYS: Readonly<Record<string, string>> = {
+  'morning-triage': 'timetable_band_default_morning_triage',
+  'buffer-1': 'timetable_band_default_buffer_1',
+  'lunch-break': 'timetable_band_default_lunch_break',
+  'afternoon-triage': 'timetable_band_default_afternoon_triage',
+  'buffer-2': 'timetable_band_default_buffer_2',
+  'wrap-up': 'timetable_band_default_wrap_up',
+  'spare-margin': 'timetable_band_default_spare_margin',
+};
+
 export const DEFAULT_FIXED_BANDS: readonly FixedBand[] = [
-  { id: 'morning-triage', startMinutes: 540, endMinutes: 585, label: '朝トリアージ・連絡枠', tone: 'neutral' },
-  { id: 'buffer-1', startMinutes: 675, endMinutes: 720, label: 'バッファ①（吸収・雑務）', tone: 'neutral' },
-  { id: 'lunch-break', startMinutes: 720, endMinutes: 780, label: '昼休憩', tone: 'break' },
-  { id: 'afternoon-triage', startMinutes: 870, endMinutes: 915, label: '運用トリアージ②', tone: 'neutral' },
-  { id: 'buffer-2', startMinutes: 975, endMinutes: 1035, label: 'バッファ②（延長・障害吸収）', tone: 'neutral' },
-  { id: 'wrap-up', startMinutes: 1035, endMinutes: 1065, label: '振り返り・巻き取り枠', tone: 'neutral' },
-  { id: 'spare-margin', startMinutes: 1065, endMinutes: 1080, label: '予備余白', tone: 'neutral' },
+  { id: 'morning-triage', startMinutes: 540, endMinutes: 585, label: 'Morning triage & comms', tone: 'neutral' },
+  { id: 'buffer-1', startMinutes: 675, endMinutes: 720, label: 'Buffer 1 (overflow & admin)', tone: 'neutral' },
+  { id: 'lunch-break', startMinutes: 720, endMinutes: 780, label: 'Lunch break', tone: 'break' },
+  { id: 'afternoon-triage', startMinutes: 870, endMinutes: 915, label: 'Afternoon triage', tone: 'neutral' },
+  { id: 'buffer-2', startMinutes: 975, endMinutes: 1035, label: 'Buffer 2 (overrun & incidents)', tone: 'neutral' },
+  { id: 'wrap-up', startMinutes: 1035, endMinutes: 1065, label: 'Wrap-up & review', tone: 'neutral' },
+  { id: 'spare-margin', startMinutes: 1065, endMinutes: 1080, label: 'Spare margin', tone: 'neutral' },
 ];
+
+export function resolveDefaultFixedBands(labels?: Record<string, string>): FixedBand[] {
+  return DEFAULT_FIXED_BANDS.map((band) => {
+    const labelKey = DEFAULT_FIXED_BAND_LABEL_KEYS[band.id];
+    const localized = labelKey ? labels?.[labelKey]?.trim() : undefined;
+    return {
+      ...band,
+      label: localized ? localized : band.label,
+    };
+  });
+}
 
 export function resolveDefaultTargetStatusIds(statuses: TimetableStatusOption[]): number[] {
   if (statuses.length === 0) return [];

@@ -64,6 +64,7 @@ const LABELS: Record<string, string> = {
   timetable_exec_resize_slot: '枠の長さを調整',
   timetable_exec_overlap_badge: '重複',
   timetable_exec_unrecorded_minutes: '未記録 %{minutes}分',
+  timetable_record_minutes_chip: '%{minutes}分',
   timetable_exec_subtasks_toggle: '子タスクを開閉',
   timetable_exec_closed_badge: '完了',
   timetable_settings_title: '今日の実行・割り込み設定',
@@ -400,5 +401,52 @@ describe('TimetableExecutionView', () => {
     renderHarness();
     expect(screen.getByText('対象列に表示するチケットがありません。')).toBeTruthy();
     expect(screen.getByText('左ペインのカードをここへドロップして30分枠を配置できます。')).toBeTruthy();
+  });
+
+  it('renders English slot duration and default fixed bands when English labels are provided', () => {
+    const englishLabels: Record<string, string> = {
+      timetable_exec_title: "Today's Execution",
+      timetable_record_minutes_chip: '%{minutes}m',
+      timetable_band_default_morning_triage: 'Morning triage & comms',
+      timetable_band_default_lunch_break: 'Lunch break',
+    };
+    const englishBoard: BoardData = { ...SAMPLE_BOARD, labels: englishLabels };
+    render(
+      <TimetableExecutionView
+        data={englishBoard}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onOpenHelp={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onAddExtraIssue={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('timetable-slot-10').textContent).toContain('10:00–10:30 (30m)');
+    expect(screen.getByTestId('timetable-slot-10').textContent).not.toContain('分');
+    expect(screen.getByText(/09:00–09:45 Morning triage & comms/)).toBeTruthy();
+    expect(screen.getByText(/12:00–13:00 Lunch break/)).toBeTruthy();
+    expect(screen.queryByText(/朝トリアージ|昼休憩/)).toBeNull();
   });
 });

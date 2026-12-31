@@ -133,9 +133,12 @@ describe('timetable slot manipulation and overlap detection', () => {
 
   it('resizes slots with 15-minute snap, minimum 15, and end-of-day clamp', () => {
     const state = placeOrMoveSlot(createEmptyTimetableDailyState('2026-05-01', 100), 10, 1050, 15, 110);
-    expect(resizeSlot(state, 10, 5, 120).slots['10'].durationMinutes).toBe(15);
+    expect(resizeSlot(state, 10, 5, 120)).toBe(state);
     expect(resizeSlot(state, 10, 90, 130).slots['10'].durationMinutes).toBe(30);
     expect(resizeSlot(state, 999, 60, 140)).toBe(state);
+
+    const mid = placeOrMoveSlot(createEmptyTimetableDailyState('2026-05-01', 100), 10, 600, 30, 110);
+    expect(resizeSlot(mid, 10, 34, 120)).toBe(mid);
   });
 
   it('removes a slot or clears all slots while preserving dailyLogs', () => {
@@ -361,6 +364,14 @@ describe('timetable rollover, staleness, and tolerant parsers', () => {
     }), statuses);
     expect('fixedBands' in omitted).toBe(false);
     expect(resolveEffectiveFixedBands(omitted)).toEqual(DEFAULT_FIXED_BANDS);
+    expect(resolveEffectiveFixedBands(omitted, {
+      timetable_band_default_morning_triage: '朝トリアージ・連絡枠',
+      timetable_band_default_lunch_break: '昼休憩',
+    })[0].label).toBe('朝トリアージ・連絡枠');
+    expect(resolveEffectiveFixedBands(omitted, {
+      timetable_band_default_morning_triage: '朝トリアージ・連絡枠',
+      timetable_band_default_lunch_break: '昼休憩',
+    })[2].label).toBe('昼休憩');
 
     const explicitEmpty = parseTimetableSettings(JSON.stringify({
       version: 1,
@@ -369,7 +380,9 @@ describe('timetable rollover, staleness, and tolerant parsers', () => {
       fixedBands: [],
     }), statuses);
     expect(explicitEmpty.fixedBands).toEqual([]);
-    expect(resolveEffectiveFixedBands(explicitEmpty)).toEqual([]);
+    expect(resolveEffectiveFixedBands(explicitEmpty, {
+      timetable_band_default_morning_triage: '朝トリアージ・連絡枠',
+    })).toEqual([]);
   });
 
   it('sorts valid fixedBands and filters out corrupt entries', () => {

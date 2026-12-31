@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { subscribeVisibilityReturn } from '../../infrastructure/runtime/visibility';
+import { useDeferredCommit } from '../runtime/useDeferredCommit';
 import {
   readRawTimetableStorage,
   readTimetableDailyState,
@@ -28,14 +29,23 @@ type UseTimetableDailyStateOptions = {
   today: string;
 };
 
-function loadOrAutoReset(storageKey: string, today: string): TimetableDailyState {
+type DailyStateSlot = {
+  state: TimetableDailyState;
+  pendingPersist: TimetableDailyState | null;
+};
+
+function resolveLoadedDailyState(
+  storageKey: string,
+  today: string,
+): { state: TimetableDailyState; needsPersist: boolean } {
   const loaded = readTimetableDailyState(storageKey, today);
   if (loaded.date !== today && !needsRolloverConfirmation(loaded, today)) {
-    const reset = resetStateForToday(today, Math.max(Date.now(), loaded.updatedAt + 1));
-    writeTimetableDailyState(storageKey, reset);
-    return reset;
+    return {
+      state: resetStateForToday(today, Math.max(Date.now(), loaded.updatedAt + 1)),
+      needsPersist: true,
+    };
   }
-  return loaded;
+  return { state: loaded, needsPersist: false };
 }
 
 export function useTimetableDailyState({
@@ -62,15 +72,25 @@ export function useTimetableDailyState({
 
   const [lastSyncSignature, setLastSyncSignature] = useState(syncSignature);
   const [lastExternalRaw, setLastExternalRaw] = useState(externalRaw);
-  const [state, setState] = useState<TimetableDailyState>(() => loadOrAutoReset(storageKey, today));
+  const [slot, setSlot] = useState<DailyStateSlot>(() => {
+    const resolved = resolveLoadedDailyState(storageKey, today);
+    return {
+      state: resolved.state,
+      pendingPersist: resolved.needsPersist ? resolved.state : null,
+    };
+  });
+  const state = slot.state;
   const stateRef = useRef<TimetableDailyState>(state);
 
   if (lastSyncSignature !== syncSignature) {
-    const next = loadOrAutoReset(storageKey, today);
-    stateRef.current = next;
+    const resolved = resolveLoadedDailyState(storageKey, today);
+    stateRef.current = resolved.state;
     setLastSyncSignature(syncSignature);
     setLastExternalRaw(externalRaw);
-    setState(next);
+    setSlot({
+      state: resolved.state,
+      pendingPersist: resolved.needsPersist ? resolved.state : null,
+    });
   } else if (externalRaw !== lastExternalRaw) {
     setLastExternalRaw(externalRaw);
     if (externalRaw !== null) {
@@ -79,16 +99,29 @@ export function useTimetableDailyState({
         if (incoming.date !== today && !needsRolloverConfirmation(incoming, today)) {
           const reset = resetStateForToday(today, Math.max(Date.now(), incoming.updatedAt + 1));
           stateRef.current = reset;
-          writeTimetableDailyState(storageKey, reset);
-          setLastExternalRaw(JSON.stringify(reset));
-          setState(reset);
+          setSlot({ state: reset, pendingPersist: reset });
         } else {
           stateRef.current = incoming;
-          setState(incoming);
+          setSlot({ state: incoming, pendingPersist: null });
         }
       }
     }
   }
+
+  const persistPendingReset = useCallback(
+    (target: TimetableDailyState) => {
+      const serialized = JSON.stringify(target);
+      if (readRawTimetableStorage(storageKey) === serialized) {
+        setLastExternalRaw(serialized);
+      } else if (writeTimetableDailyState(storageKey, target)) {
+        setLastExternalRaw(serialized);
+      }
+      setSlot((prev) => (prev.pendingPersist === target ? { ...prev, pendingPersist: null } : prev));
+    },
+    [storageKey],
+  );
+
+  useDeferredCommit(slot.pendingPersist, persistPendingReset);
 
   const updateState = useCallback(
     (updater: (current: TimetableDailyState, now: number) => TimetableDailyState): TimetableDailyState => {
@@ -100,7 +133,7 @@ export function useTimetableDailyState({
       if (writeTimetableDailyState(storageKey, next)) {
         setLastExternalRaw(JSON.stringify(next));
       }
-      setState(next);
+      setSlot({ state: next, pendingPersist: null });
       return next;
     },
     [storageKey],
@@ -114,7 +147,7 @@ export function useTimetableDailyState({
     if (shouldAcceptIncomingState(current.updatedAt, incoming.updatedAt)) {
       stateRef.current = incoming;
       setLastExternalRaw(raw);
-      setState(incoming);
+      setSlot({ state: incoming, pendingPersist: null });
       return incoming;
     }
     return current;

@@ -229,4 +229,68 @@ describe('TimetableRecordingPopover', () => {
     fireEvent.click(screen.getByRole('button', { name: '設定を開く' }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
+
+  it('shows Record & stop without secondary button for light_interruption_stop or missing returnIssueId', () => {
+    const view = render(
+      <TimetableRecordingPopover
+        popover={makePopover({ mode: 'light_interruption_stop', returnIssueId: 13 })}
+        labels={LABELS}
+        onChangeComments={() => {}}
+        onChangeMinutes={() => {}}
+        onSubmit={() => {}}
+        onSecondaryAction={() => {}}
+        onDiscard={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '記録して停止' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '記録して #13 に戻る' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '記録だけして停止' })).toBeNull();
+
+    view.rerender(
+      <TimetableRecordingPopover
+        popover={makePopover({ mode: 'light_interruption_stop', returnIssueId: null })}
+        labels={LABELS}
+        onChangeComments={() => {}}
+        onChangeMinutes={() => {}}
+        onSubmit={() => {}}
+        onSecondaryAction={() => {}}
+        onDiscard={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '記録して停止' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '記録だけして停止' })).toBeNull();
+
+    view.rerender(
+      <TimetableRecordingPopover
+        popover={makePopover({ mode: 'light_interruption_return', returnIssueId: null })}
+        labels={LABELS}
+        onChangeComments={() => {}}
+        onChangeMinutes={() => {}}
+        onSubmit={() => {}}
+        onSecondaryAction={() => {}}
+        onDiscard={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '記録して停止' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '記録だけして停止' })).toBeNull();
+
+    view.rerender(
+      <TimetableRecordingPopover
+        popover={makePopover({ mode: 'light_interruption_stop', returnIssueId: 13, error: 'HTTP 500' })}
+        labels={LABELS}
+        onChangeComments={() => {}}
+        onChangeMinutes={() => {}}
+        onSubmit={() => {}}
+        onSecondaryAction={() => {}}
+        onDiscard={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '再試行' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '記録だけして停止' })).toBeNull();
+  });
 });
