@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { subscribeVisibilityReturn } from '../../infrastructure/runtime/visibility';
 import {
   readRawTimetableStorage,
@@ -63,11 +63,14 @@ export function useTimetableDailyState({
   const [lastSyncSignature, setLastSyncSignature] = useState(syncSignature);
   const [lastExternalRaw, setLastExternalRaw] = useState(externalRaw);
   const [state, setState] = useState<TimetableDailyState>(() => loadOrAutoReset(storageKey, today));
+  const stateRef = useRef<TimetableDailyState>(state);
 
   if (lastSyncSignature !== syncSignature) {
+    const next = loadOrAutoReset(storageKey, today);
+    stateRef.current = next;
     setLastSyncSignature(syncSignature);
     setLastExternalRaw(externalRaw);
-    setState(loadOrAutoReset(storageKey, today));
+    setState(next);
   } else if (externalRaw !== lastExternalRaw) {
     setLastExternalRaw(externalRaw);
     if (externalRaw !== null) {
@@ -75,10 +78,12 @@ export function useTimetableDailyState({
       if (shouldAcceptIncomingState(state.updatedAt, incoming.updatedAt)) {
         if (incoming.date !== today && !needsRolloverConfirmation(incoming, today)) {
           const reset = resetStateForToday(today, Math.max(Date.now(), incoming.updatedAt + 1));
+          stateRef.current = reset;
           writeTimetableDailyState(storageKey, reset);
           setLastExternalRaw(JSON.stringify(reset));
           setState(reset);
         } else {
+          stateRef.current = incoming;
           setState(incoming);
         }
       }
@@ -87,33 +92,33 @@ export function useTimetableDailyState({
 
   const updateState = useCallback(
     (updater: (current: TimetableDailyState, now: number) => TimetableDailyState): TimetableDailyState => {
-      let nextState = state;
-      setState((current) => {
-        const now = Math.max(Date.now(), current.updatedAt + 1);
-        const next = updater(current, now);
-        nextState = next;
-        if (next === current) return current;
-        if (writeTimetableDailyState(storageKey, next)) {
-          setLastExternalRaw(JSON.stringify(next));
-        }
-        return next;
-      });
-      return nextState;
+      const current = stateRef.current;
+      const now = Math.max(Date.now(), current.updatedAt + 1);
+      const next = updater(current, now);
+      if (next === current) return current;
+      stateRef.current = next;
+      if (writeTimetableDailyState(storageKey, next)) {
+        setLastExternalRaw(JSON.stringify(next));
+      }
+      setState(next);
+      return next;
     },
-    [state, storageKey],
+    [storageKey],
   );
 
   const syncFromStorage = useCallback((): TimetableDailyState => {
+    const current = stateRef.current;
     const raw = readRawTimetableStorage(storageKey);
-    if (raw === null) return state;
+    if (raw === null) return current;
     const incoming = parseTimetableDailyState(raw, today);
-    if (shouldAcceptIncomingState(state.updatedAt, incoming.updatedAt)) {
+    if (shouldAcceptIncomingState(current.updatedAt, incoming.updatedAt)) {
+      stateRef.current = incoming;
       setLastExternalRaw(raw);
       setState(incoming);
       return incoming;
     }
-    return state;
-  }, [state, storageKey, today]);
+    return current;
+  }, [storageKey, today]);
 
   const discardRolloverAndStartToday = useCallback(() => {
     updateState((current, now) => {

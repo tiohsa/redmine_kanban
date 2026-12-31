@@ -4,6 +4,7 @@ import {
   createHeavyInterruptIssue,
   createTimetableTimeEntry,
   type CreateHeavyInterruptIssuePayload,
+  type CreateHeavyInterruptIssueResponse,
 } from '../../infrastructure/api/timetableApi';
 import { subscribeSecondClock } from '../../infrastructure/runtime/clock';
 import { readTimetableDailyState } from '../../infrastructure/storage/timetableStorage';
@@ -82,6 +83,7 @@ export type UseTimetableFocusTimerOptions = {
   dailyStorageKey?: string;
   onSyncDailyFromStorage?: () => TimetableDailyState;
   onFinishRollover?: () => void;
+  onCreateIssue?: (payload: CreateHeavyInterruptIssuePayload) => Promise<CreateHeavyInterruptIssueResponse>;
   onIssueCreated?: (issue: CreatedHeavyInterruptIssue) => void;
   onPrependExtraIssue?: (issueId: number) => void;
   onStashFailedRecording?: (entry: Omit<RetryQueueEntry, 'id' | 'createdAt'>) => void;
@@ -154,6 +156,7 @@ export function useTimetableFocusTimer({
   dailyStorageKey,
   onSyncDailyFromStorage,
   onFinishRollover,
+  onCreateIssue,
   onIssueCreated,
   onPrependExtraIssue,
   onStashFailedRecording,
@@ -313,7 +316,9 @@ export function useTimetableFocusTimer({
         labels.timetable_heavy_create_failed || 'Failed to create interruption issue.';
 
       try {
-        const response = await createHeavyInterruptIssue(dataUrl, payload);
+        const response = onCreateIssue
+          ? await onCreateIssue(payload)
+          : await createHeavyInterruptIssue(dataUrl, payload);
         if (!response.ok || !response.issue?.id) {
           setFeedback({
             kind: 'warning',
@@ -342,6 +347,7 @@ export function useTimetableFocusTimer({
     [
       dataUrl,
       labels.timetable_heavy_create_failed,
+      onCreateIssue,
       onIssueCreated,
       onPrependExtraIssue,
       updateDailyState,

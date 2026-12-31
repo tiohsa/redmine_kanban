@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { BoardData, BoardIssueEntity, Issue } from './types';
+import type { BoardData, Issue } from './types';
 import { CanvasBoard, type CanvasBoardHandle } from './board/CanvasBoard';
 import { resolveCreateStatusId, resolvePreferredTrackerId } from './boardFilters';
 import { effectiveDependencyStatusIds, effectiveScopeStatusIds } from './boardQuery';
@@ -230,7 +230,6 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
   const [viewMode, setViewMode] = useState<'board' | 'timetable'>('board');
   const [timetableSettingsOpen, setTimetableSettingsOpen] = useState(false);
   const [retryQueueOpen, setRetryQueueOpen] = useState(false);
-  const [createdHeavyIssues, setCreatedHeavyIssues] = useState<BoardIssueEntity[]>([]);
   const viewsStorageKey = savedViewsKey(dataUrl, initialCurrentUserId);
   const currentUserId = data?.meta.current_user_id ?? initialCurrentUserId;
   const timetableStatuses = useMemo<TimetableStatusOption[]>(
@@ -253,26 +252,10 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     userId: currentUserId,
     labels: toolbarData.labels,
   });
-  const executionBoardData = useMemo(() => {
-    if (!data || createdHeavyIssues.length === 0) return data;
-    const existingIds = new Set((data.entities ?? []).map((item) => item.id));
-    const missing = createdHeavyIssues.filter((item) => !existingIds.has(item.id));
-    if (missing.length === 0) return data;
-    const existingRootIds = new Set(data.tree?.root_ids ?? []);
-    const addedRootIds = missing.map((item) => item.id).filter((id) => !existingRootIds.has(id));
-    return {
-      ...data,
-      entities: [...missing, ...(data.entities ?? [])],
-      tree: {
-        root_ids: [...addedRootIds, ...(data.tree?.root_ids ?? [])],
-        children_by_parent_id: data.tree?.children_by_parent_id ?? {},
-      },
-    };
-  }, [createdHeavyIssues, data]);
   const resolveTimetableIssueLabel = useCallback((issueId: number): string => {
-    const entity = (executionBoardData?.entities ?? []).find((item) => item.id === issueId);
+    const entity = (data?.entities ?? []).find((item) => item.id === issueId);
     return entity ? `#${entity.id} ${entity.subject}` : `#${issueId}`;
-  }, [executionBoardData?.entities]);
+  }, [data?.entities]);
   const transitionTimetableStatus = useCallback(async (issueId: number, statusId: number): Promise<boolean> => {
     if (!data) return false;
     const issue = findIssueForAction(data, issueId);
@@ -293,21 +276,7 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     onFinishRollover: timetableDaily.finishRolloverAndStartToday,
     onPrependExtraIssue: timetableDaily.prependExtraIssue,
     onStashFailedRecording: timetableRetryQueue.enqueue,
-    onIssueCreated: (issue) => {
-      const entity: BoardIssueEntity = {
-        id: issue.id,
-        subject: issue.subject,
-        status_id: issue.status_id,
-        tracker_id: issue.tracker_id,
-        project: issue.project,
-        description: null,
-        assigned_to_id: null,
-        is_closed: false,
-        urls: { issue: `/issues/${issue.id}`, issue_edit: `/issues/${issue.id}/edit` },
-      };
-      setCreatedHeavyIssues((previous) => [entity, ...previous.filter((item) => item.id !== entity.id)]);
-      void refresh();
-    },
+    onCreateIssue: (payload) => actions.createIssueMutation.mutateAsync(payload),
     settings: timetableSettings.settings,
     workTimerActive: Boolean(workTimer.session),
     labels: toolbarData.labels,
@@ -413,9 +382,9 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
         </div>
       ) : null}
 
-      {viewMode === 'timetable' && executionBoardData ? (
+      {viewMode === 'timetable' && data ? (
         <TimetableExecutionView
-          data={executionBoardData}
+          data={data}
           today={dateAnchor}
           settings={timetableSettings.settings}
           dailyState={timetableDaily.state}

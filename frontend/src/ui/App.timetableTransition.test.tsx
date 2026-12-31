@@ -55,6 +55,11 @@ const LABELS: Record<string, string> = {
   timetable_record_record_and_complete: '記録して完了',
   timetable_record_complete_without_record: '記録せず完了',
   timetable_record_discard: '計測を破棄',
+  timetable_heavy_create_trigger: '＋ 割り込み起票',
+  timetable_heavy_subject_placeholder: 'チケット件名を入力',
+  timetable_heavy_open_settings: '設定を開く',
+  timetable_heavy_submit: '起票して開始',
+  timetable_heavy_create_failed: '割り込みチケットの起票に失敗しました。',
   move_failed: 'ステータス移動に失敗しました。',
 };
 
@@ -219,5 +224,112 @@ describe('App timetable status transitions', () => {
       );
     });
     expect(document.querySelector('iframe')).toBeNull();
+  });
+
+  function seedHeavyTemplate() {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      version: 1,
+      updatedAt: 200,
+      intakeIssueId: null,
+      defaultActivityId: 5,
+      startStatusId: null,
+      completeStatusId: null,
+      targetStatusIds: [1],
+      heavyInterruptTemplates: [{
+        id: 'tpl-1',
+        name: '障害対応',
+        subjectPrefix: '障害:',
+        projectId: 4,
+        trackerId: 1,
+        priorityId: 1,
+        statusId: 2,
+        parentIssueId: null,
+        customFieldValues: {},
+      }],
+    }));
+  }
+
+  function makeHeavyCreatedIssue(id: number) {
+    return {
+      ...makeSnapshot().entities[0],
+      id,
+      subject: `障害: incident #${id}`,
+      status_id: 2,
+      status_is_closed: false,
+      lock_version: 1,
+      urls: { issue: `/issues/${id}`, issue_edit: `/issues/${id}/edit` },
+    };
+  }
+
+  async function submitHeavyFromMenu() {
+    fireEvent.click(screen.getByRole('button', { name: /＋ 割り込み起票/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '障害対応' }));
+    const subjectInput = screen.getByLabelText('チケット件名を入力');
+    fireEvent.keyDown(subjectInput, { key: 'Enter' });
+  }
+
+  it('reconciles heavy interruption inline create via API v3 delta without refetching /kanban/data', async () => {
+    seedHeavyTemplate();
+    const createdIssue = makeHeavyCreatedIssue(55);
+    mockedPostJson.mockImplementation(async (url: string) => {
+      if (url.includes('/issues') && !url.includes('/move')) {
+        return {
+          ok: true,
+          contract_version: 3,
+          scope_fingerprint: 'sha256:timetable-transition',
+          issue: createdIssue,
+          created_issues: [createdIssue],
+        };
+      }
+      return { ok: true };
+    });
+    await openTimetable();
+
+    await submitHeavyFromMenu();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('heavy_interruption');
+    });
+    expect(screen.getByTestId('timetable-timer-bar').textContent).toContain('#55');
+    expect(screen.getByTestId('timetable-left-card-55')).toBeTruthy();
+    expect(screen.getAllByTestId(/^timetable-left-card-/)[0].getAttribute('data-testid')).toBe('timetable-left-card-55');
+    expect(mockedGetJson.mock.calls.filter(([url]) => url.includes('/kanban/data'))).toHaveLength(1);
+  });
+
+  it('refetches /kanban/data when heavy interruption create returns invalidations.board_snapshot: true', async () => {
+    seedHeavyTemplate();
+    const createdIssue = makeHeavyCreatedIssue(56);
+    mockedPostJson.mockImplementation(async (url: string) => {
+      if (url.includes('/issues') && !url.includes('/move')) {
+        return {
+          ok: true,
+          issue: createdIssue,
+          invalidations: { board_snapshot: true },
+        };
+      }
+      return { ok: true };
+    });
+    await openTimetable();
+
+    await submitHeavyFromMenu();
+
+    await waitFor(() => {
+      expect(mockedGetJson.mock.calls.filter(([url]) => url.includes('/kanban/data'))).toHaveLength(2);
+    });
+  });
+
+  it('keeps focus timer running and shows warning with Open settings when heavy interruption create fails with 422', async () => {
+    seedHeavyTemplate();
+    mockedPostJson.mockRejectedValueOnce(new HttpError(422, { ok: false, message: 'Subject invalid' }));
+    await openTimetable();
+
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus');
+
+    await submitHeavyFromMenu();
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Subject invalid');
+    expect(screen.getByRole('button', { name: '設定を開く' })).toBeTruthy();
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus');
   });
 });

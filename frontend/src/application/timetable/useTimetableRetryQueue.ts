@@ -213,9 +213,10 @@ export function useTimetableRetryQueue({
         else skipped += 1;
       }
       if (failed > 0) {
+        const template = labels.timetable_retry_partial_failure || 'Sent %{sent}, failed %{failed}.';
         setFeedback({
           kind: 'warning',
-          message: labels.timetable_retry_partial_failure || 'Some entries failed to resend and remain in the queue.',
+          message: template.replace('%{sent}', String(sent)).replace('%{failed}', String(failed)),
         });
       }
       return { sent, failed, skipped };

@@ -67,9 +67,9 @@ const LABELS: Record<string, string> = {
   timetable_retry_resend_all: 'すべて再送',
   timetable_retry_delete: '削除',
   timetable_retry_sending: '送信中...',
-  timetable_retry_all_sent: '未送信の作業時間をすべて送信しました。',
-  timetable_retry_partial: '%{sent}件送信、%{failed}件失敗しました。',
-  timetable_retry_already_handled: '別タブで既に送信または削除済みのためスキップしました。',
+  timetable_retry_send_failed: '作業時間の再送に失敗しました。',
+  timetable_retry_already_processed: '別タブで既に送信または削除済みのためスキップしました。',
+  timetable_retry_partial_failure: '%{sent}件送信、%{failed}件失敗しました。',
 };
 
 const BOARD: BoardData = {
@@ -310,6 +310,8 @@ describe('TimetableRetryQueue', () => {
       expect(mockedPostJson).toHaveBeenCalledTimes(2);
     });
     expect(await within(dialog).findByText('Still invalid')).toBeTruthy();
+    expect(within(dialog).getByRole('alert').textContent).toBe('1件送信、1件失敗しました。');
+    expect(within(dialog).getByRole('alert').textContent).not.toContain('%{sent}');
     expect(within(dialog).queryByText('First memo')).toBeNull();
 
     fireEvent.click(within(dialog).getByRole('button', { name: '削除' }));

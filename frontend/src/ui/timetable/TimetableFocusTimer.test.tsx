@@ -42,7 +42,6 @@ const LABELS: Record<string, string> = {
   timetable_timer_light_interrupt: '軽微な割り込み',
   timetable_timer_return_to: '#%{id} に戻る',
   timetable_timer_extend_15: '+15分延長',
-  timetable_timer_overdue: '予定時間を超過',
   timetable_timer_work_timer_active: '既存の作業タイマーが実行中です。先に終了または破棄してください。',
   timetable_timer_status_transition_failed: '開始時ステータスの更新に失敗しました。タイマーは継続中です。',
   timetable_timer_complete_status_failed: '実績は記録されましたが、完了時ステータスの更新に失敗しました。',
