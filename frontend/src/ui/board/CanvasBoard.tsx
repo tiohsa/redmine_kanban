@@ -363,6 +363,9 @@ export const CanvasBoard = forwardRef<CanvasBoardHandle, Props>(function CanvasB
 
     boardSizeRef.current = { width: layout.boardWidth, height: layout.boardHeight };
 
+    const prevScrollX = scrollRef.current.x;
+    const prevScrollY = scrollRef.current.y;
+
     // Update scale before drawing
     if (fitMode === 'width' && size.width > 0 && layout.boardWidth > 0) {
       const nextScale = Math.min(size.width / layout.boardWidth, 1);
@@ -375,6 +378,20 @@ export const CanvasBoard = forwardRef<CanvasBoardHandle, Props>(function CanvasB
     }
 
     const scale = scaleRef.current;
+    const maxScrollX = Math.max(0, layout.boardWidth - size.width / scale);
+    const maxScrollY = Math.max(0, layout.boardHeight - size.height / scale);
+    if (
+      scrollRef.current.x < 0 ||
+      scrollRef.current.x > maxScrollX ||
+      scrollRef.current.y < 0 ||
+      scrollRef.current.y > maxScrollY
+    ) {
+      scrollRef.current = {
+        x: clamp(scrollRef.current.x, 0, maxScrollX),
+        y: clamp(scrollRef.current.y, 0, maxScrollY),
+      };
+    }
+    const scrollChanged = scrollRef.current.x !== prevScrollX || scrollRef.current.y !== prevScrollY;
     const scroll = scrollRef.current;
 
     const viewRect = {
@@ -455,12 +472,13 @@ export const CanvasBoard = forwardRef<CanvasBoardHandle, Props>(function CanvasB
     const rect = canvas.getBoundingClientRect();
     const geometry = { left: rect.left, top: rect.top, width: rect.width, height: rect.height, scale };
     const previousGeometry = anchorGeometryRef.current;
-    if (!previousGeometry
+    const geometryChanged = !previousGeometry
       || geometry.left !== previousGeometry.left
       || geometry.top !== previousGeometry.top
       || geometry.width !== previousGeometry.width
       || geometry.height !== previousGeometry.height
-      || geometry.scale !== previousGeometry.scale) {
+      || geometry.scale !== previousGeometry.scale;
+    if (geometryChanged || scrollChanged) {
       anchorGeometryRef.current = geometry;
       onViewportChange?.();
     }

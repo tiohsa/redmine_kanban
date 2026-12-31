@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { dragOnCanvas } = require('../helpers/kanban');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -209,12 +210,13 @@ test('timeEntryOnClose saves the target issue through the shared native dialog',
     await page.reload();
     await expect(page.locator('.rk-canvas-board')).toBeVisible();
     const canvas = page.locator('canvas.rk-canvas');
+    await expect(canvas).toBeVisible();
     const box = await canvas.boundingBox();
+    if (!box) throw new Error('Kanban canvas has no layout box');
+    const columnWidth = Math.max(260, Math.floor(box.width / 2));
+    const targetX = box.x + Math.min(box.width - 20, columnWidth + Math.floor(columnWidth / 2));
     const move = page.waitForResponse(response => response.url().includes(`/issues/${issue.id}/move`) && response.request().method() === 'PATCH');
-    await page.mouse.move(box.x + 18, box.y + 80);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 400, box.y + 80, { steps: 20 });
-    await page.mouse.up();
+    await dragOnCanvas(page, { x: box.x + 18, y: box.y + 80 }, { x: targetX, y: box.y + 80 });
     expect((await move).ok()).toBeTruthy();
     const iframe = page.locator('iframe.rk-iframe-dialog-frame');
     await expect(iframe).toBeVisible();
