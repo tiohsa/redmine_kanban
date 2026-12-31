@@ -495,7 +495,7 @@ export function useTimetableFocusTimer({
   }, []);
 
   const setPopoverMinutes = useCallback((minutes: number) => {
-    const clamped = Number.isFinite(minutes) ? Math.max(5, Math.round(minutes)) : 5;
+    const clamped = Number.isFinite(minutes) ? Math.max(1, Math.round(minutes)) : 5;
     setRecordingPopover((prev) => (prev ? { ...prev, selectedMinutes: clamped } : null));
   }, []);
 

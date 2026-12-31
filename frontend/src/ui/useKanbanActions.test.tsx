@@ -840,4 +840,53 @@ describe('useKanbanActions snapshot-invalidated success', () => {
     if (options.canLogTime === false) expect(setNotice).toHaveBeenCalledWith('Time logging is unavailable');
     else expect(setNotice).toHaveBeenCalledTimes(1); // moveIssue clears any prior notice.
   });
+
+  it('moveIssueAsync resolves true and suppresses close time entry iframe when suppressTimeEntryOnClose is true', async () => {
+    const board = makeBoardData(makeIssue(1));
+    board.columns = [
+      { id: 1, name: 'Open', is_closed: false, count: 1 },
+      { id: 2, name: 'Closed', is_closed: true, count: 0 },
+    ];
+    const setIframeTimeEntryOperation = vi.fn();
+    const setNotice = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      ok: true,
+      contract_version: 3,
+      issue: { ...makeIssue(1), status_id: 2, can_log_time: true, lock_version: 4 },
+    }), { status: 200 }));
+    const { result } = renderActions({ data: board, timeEntryOnClose: true, setNotice, setIframeTimeEntryOperation });
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.moveIssueAsync(1, 2, { suppressTimeEntryOnClose: true });
+    });
+
+    expect(ok).toBe(true);
+    expect(setIframeTimeEntryOperation).not.toHaveBeenCalled();
+    expect(setNotice).toHaveBeenCalledTimes(1);
+    expect(setNotice).toHaveBeenCalledWith(null);
+  });
+
+  it('moveIssueAsync resolves false on HTTP 422, skips setError when suppressError is true, and rolls back', async () => {
+    const board = makeBoardData(makeIssue(1));
+    board.columns = [
+      { id: 1, name: 'Open', is_closed: false, count: 1 },
+      { id: 2, name: 'In Progress', is_closed: false, count: 0 },
+    ];
+    const setError = vi.fn();
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, message: 'Transition denied', error: { code: 'WORKFLOW_TRANSITION_NOT_ALLOWED' } }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, contract_version: 3, entities: [makeIssue(1)] }), { status: 200 }));
+    const { result, queryClient } = renderActions({ data: board, setError });
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.moveIssueAsync(1, 2, { suppressError: true });
+    });
+
+    expect(ok).toBe(false);
+    expect(setError).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData<BoardData>(['kanban', 'board'])?.issues[0]?.status_id).toBe(1);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
 });

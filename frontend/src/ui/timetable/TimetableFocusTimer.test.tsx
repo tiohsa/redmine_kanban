@@ -420,4 +420,30 @@ describe('TimetableFocusTimer integration', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Hours invalid');
     expect(screen.queryByRole('button', { name: '設定を開く' })).toBeNull();
   });
+
+  it('selects actual 2m chip for a 90s interruption, keeps -5 clamped at 5m, and submits 0.03 hours', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
+    await act(async () => {
+      vi.advanceTimersByTime(90_000);
+    });
+    fireEvent.click(screen.getByRole('button', { name: /#10 に戻る/ }));
+
+    const actualChip = screen.getByRole('button', { name: '実測 2分' });
+    fireEvent.click(actualChip);
+    expect(actualChip.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '-5' }));
+    expect(screen.getByRole('button', { name: '5分' }).getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(actualChip);
+    fireEvent.click(screen.getByRole('button', { name: '記録して #10 に戻る' }));
+    await waitFor(() => {
+      expect(mockedPostJson).toHaveBeenCalledWith(
+        '/projects/demo/kanban/timetable/time_entries',
+        expect.objectContaining({ issue_id: 9000, hours: 0.03 }),
+      );
+    });
+  });
 });

@@ -278,7 +278,10 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     const issue = findIssueForAction(data, issueId);
     if (!issue) return false;
     if (issue.status_id === statusId) return true;
-    return Boolean(actions.moveIssue(issueId, statusId));
+    return actions.moveIssueAsync(issueId, statusId, {
+      suppressError: true,
+      suppressTimeEntryOnClose: true,
+    });
   }, [actions, data]);
   const timetableTimer = useTimetableFocusTimer({
     dataUrl,
