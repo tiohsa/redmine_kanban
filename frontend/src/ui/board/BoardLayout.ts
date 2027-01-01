@@ -109,6 +109,57 @@ export function measureSingleLineCardHeight(fontSize?: number): number {
   return Math.max(34, (fontSize ?? 13) + 14);
 }
 
+const TIMETABLE_SUBTASK_TOGGLE_HEIGHT = 22;
+const TIMETABLE_UNRECORDED_ROW_HEIGHT = 20;
+
+export type TimetableCardHeightOptions = {
+  measureSubjectLines?: SubjectLineMeasurer;
+  fontSize?: number;
+  cardWidth?: number;
+  currentProjectId?: number;
+  cardDisplayMode?: CardDisplayMode;
+  subtasksExpanded?: boolean;
+  hasUnrecordedBadge?: boolean;
+};
+
+export function measureTimetableCardHeight(
+  issue: Issue,
+  metrics: ReturnType<typeof getMetrics>,
+  options: TimetableCardHeightOptions = {},
+): number {
+  const {
+    measureSubjectLines,
+    fontSize,
+    cardWidth,
+    currentProjectId,
+    cardDisplayMode = 'standard',
+    subtasksExpanded = false,
+    hasUnrecordedBadge = false,
+  } = options;
+
+  if (cardDisplayMode === 'single_line') {
+    return measureSingleLineCardHeight(fontSize);
+  }
+
+  const hasSubtasks = flattenSubtasks(issue.subtasks).length > 0;
+  const measurableIssue = !subtasksExpanded && hasSubtasks
+    ? { ...issue, subtasks: [] }
+    : issue;
+
+  let height = measureCardHeight(
+    measurableIssue,
+    metrics,
+    measureSubjectLines,
+    fontSize,
+    cardWidth,
+    currentProjectId,
+    'standard',
+  );
+  if (hasSubtasks) height += TIMETABLE_SUBTASK_TOGGLE_HEIGHT;
+  if (hasUnrecordedBadge) height += TIMETABLE_UNRECORDED_ROW_HEIGHT;
+  return height;
+}
+
 export function makeSubtaskSignature(issue: Issue) {
   const subtaskRows = flattenSubtasks(issue.subtasks);
   const lastSubtaskId = subtaskRows[subtaskRows.length - 1]?.subtask.id ?? 0;

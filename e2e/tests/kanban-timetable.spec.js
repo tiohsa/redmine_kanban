@@ -117,16 +117,21 @@ test('execution view switches cleanly from toolbar, places and removes timeline 
   await expect(page.getByTestId('timetable-timer-bar')).toBeVisible();
   await expect(page.locator('.rk-canvas-board')).toBeHidden();
 
-  const leftCard = page.getByTestId(`timetable-left-card-${targetIssue.id}`);
-  const dropzone = page.getByTestId('timetable-timeline-dropzone');
-  await expect(leftCard).toBeVisible();
-  await leftCard.dragTo(dropzone, { targetPosition: { x: 200, y: 120 } });
+  const canvas = page.getByTestId('timetable-canvas');
+  await expect(canvas).toBeVisible();
+  const canvasBox = await canvas.boundingBox();
+  expect(canvasBox.width).toBeGreaterThan(400);
+  expect(canvasBox.height).toBeGreaterThan(200);
+  await page.mouse.move(canvasBox.x + 120, canvasBox.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(canvasBox.x + 520, canvasBox.y + 120, { steps: 10 });
+  await page.mouse.up();
 
   const slot = page.getByTestId(`timetable-slot-${targetIssue.id}`);
-  await expect(slot).toBeVisible();
+  await expect(slot).toBeAttached();
   await expect(slot).toContainText(/\d{2}:\d{2}–\d{2}:\d{2}/);
 
-  await slot.getByRole('button', { name: `${labels.timetable_exec_remove_slot} #${targetIssue.id}` }).click();
+  await slot.getByRole('button', { name: `${labels.timetable_exec_remove_slot} #${targetIssue.id}` }).press('Enter');
   await expect(slot).toHaveCount(0);
 
   await page.getByRole('button', { name: labels.timetable_exec_back }).click();
@@ -163,7 +168,7 @@ test('focus timer and light interruption post real time entry and resume origina
 
   await page.getByRole('button', { name: labels.timetable_exec_open }).click();
   const timerBar = page.getByTestId('timetable-timer-bar');
-  await page.getByRole('button', { name: `${labels.timetable_timer_start} #${focusIssue.id}` }).click();
+  await page.getByRole('button', { name: `${labels.timetable_timer_start} #${focusIssue.id}` }).press('Enter');
   await expect(timerBar).toHaveAttribute('data-mode', 'focus');
 
   await page.getByRole('button', { name: labels.timetable_timer_light_interrupt }).click();
@@ -319,7 +324,7 @@ test('rollover modal discards previous-day data and timer state syncs across tab
     await pageB.getByRole('button', { name: labels.timetable_exec_open }).click();
     await expect(pageB.getByTestId('timetable-timer-bar')).toHaveAttribute('data-mode', 'idle');
 
-    await page.getByRole('button', { name: `${labels.timetable_timer_start} #${targetIssue.id}` }).click();
+    await page.getByRole('button', { name: `${labels.timetable_timer_start} #${targetIssue.id}` }).press('Enter');
     await expect(page.getByTestId('timetable-timer-bar')).toHaveAttribute('data-mode', 'focus');
     await expect(pageB.getByTestId('timetable-timer-bar')).toHaveAttribute('data-mode', 'focus');
     await expect(pageB.getByTestId('timetable-timer-bar')).toContainText(`#${targetIssue.id}`);

@@ -2697,6 +2697,12 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 .rk-timetable-exec-timer-bar { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border: 1px solid var(--rk-border); border-radius: 999px; background: var(--rk-bg-subtle); color: var(--rk-text-secondary); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .rk-timetable-exec-header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .rk-timetable-exec-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.rk-timetable-pane-bar { display: flex; flex-shrink: 0; border-bottom: 1px solid var(--rk-border); background: var(--rk-bg-surface); }
+.rk-timetable-pane-bar-left { display: flex; flex-direction: column; width: 320px; min-width: 300px; max-width: 340px; flex-shrink: 0; border-right: 1px solid var(--rk-border); background: var(--rk-bg-surface); }
+.rk-timetable-pane-bar-right { display: flex; flex-direction: column; flex: 1; min-width: 0; background: var(--rk-bg-main); }
+.rk-timetable-canvas-host { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--rk-bg-main); }
+.rk-timetable-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.rk-timetable-a11y-mirror { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; white-space: nowrap; pointer-events: none; }
 .rk-timetable-left-pane { display: flex; flex-direction: column; width: 320px; min-width: 300px; max-width: 340px; flex-shrink: 0; border-right: 1px solid var(--rk-border); background: var(--rk-bg-surface); min-height: 0; }
 .rk-timetable-pane-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--rk-border-light); min-height: 44px; flex-shrink: 0; }
 .rk-timetable-pane-title { font-size: 13px; font-weight: 700; color: var(--rk-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

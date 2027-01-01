@@ -1,17 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { RecordingPopoverState } from '../../application/timetable/useTimetableFocusTimer';
 import type { BoardData, BoardIssueEntity } from '../../model/board/types';
-import {
-  TIMELINE_END_MINUTES,
-  TIMELINE_SNAP_MINUTES,
-  TIMELINE_START_MINUTES,
-} from '../../model/timetable/defaults';
 import { resolveEffectiveFixedBands } from '../../model/timetable/domain';
-import {
-  computeTimelineSlotLayout,
-  formatMinutesAsTime,
-  formatSlotTimeRange,
-} from '../../model/timetable/layout';
 import { buildHeavyInterruptDefaultSubject, formatElapsedClock } from '../../model/timetable/timer';
 import type { RolloverSummary } from '../../model/timetable/rollover';
 import type {
@@ -19,19 +9,11 @@ import type {
   TimetableDailyState,
   TimetableSettings,
 } from '../../model/timetable/types';
+import type { CardDisplayMode, KanbanColorTheme } from '../useKanbanPreferences';
+import { TimetableCanvasBoard } from './TimetableCanvasBoard';
 import { TimetableRecordingPopover } from './TimetableRecordingPopover';
 import { TimetableRolloverModal } from './TimetableRolloverModal';
 
-const TIMELINE_MINUTES_SPAN = TIMELINE_END_MINUTES - TIMELINE_START_MINUTES;
-const PIXELS_PER_MINUTE = 1.5;
-const TIMELINE_HEIGHT_PX = TIMELINE_MINUTES_SPAN * PIXELS_PER_MINUTE;
-const HOUR_TICKS = Array.from(
-  { length: Math.floor(TIMELINE_MINUTES_SPAN / 60) + 1 },
-  (_, index) => TIMELINE_START_MINUTES + index * 60,
-);
-
-const DRAG_ISSUE_MIME = 'application/x-kanban-issue-id';
-const DRAG_SLOT_MOVE_MIME = 'application/x-kanban-slot-issue-id';
 const EMPTY_IDS: number[] = [];
 
 type Props = {
@@ -39,6 +21,9 @@ type Props = {
   today: string;
   settings: TimetableSettings;
   dailyState: TimetableDailyState;
+  fontSize?: number;
+  cardDisplayMode?: CardDisplayMode;
+  colorTheme?: KanbanColorTheme;
   elapsedSeconds?: number;
   isOverdue?: boolean;
   unrecordedIssueIds?: number[];
@@ -80,36 +65,8 @@ type Props = {
   onPopoverClose?: () => void;
 };
 
-type ResizeDrag = {
-  issueId: number;
-  startY: number;
-  startDuration: number;
-  pointerId: number;
-};
-
 function isClosedEntity(entity: BoardIssueEntity): boolean {
   return Boolean(entity.is_closed || entity.status_is_closed);
-}
-
-function parseIssueId(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
-function minutesToTopPx(minutes: number): number {
-  return (minutes - TIMELINE_START_MINUTES) * PIXELS_PER_MINUTE;
-}
-
-function computeDropMinutes(clientY: number, rect: DOMRect): number {
-  if (rect.height <= 0 || !Number.isFinite(clientY)) return TIMELINE_START_MINUTES;
-  const ratio = (clientY - rect.top) / rect.height;
-  return TIMELINE_START_MINUTES + ratio * TIMELINE_MINUTES_SPAN;
-}
-
-function stopDragPropagation(event: React.SyntheticEvent) {
-  event.stopPropagation();
 }
 
 export function TimetableExecutionView({
@@ -117,6 +74,9 @@ export function TimetableExecutionView({
   today,
   settings,
   dailyState,
+  fontSize = 13,
+  cardDisplayMode = 'standard',
+  colorTheme = 'light',
   elapsedSeconds = 0,
   isOverdue = false,
   unrecordedIssueIds = EMPTY_IDS,
@@ -164,8 +124,6 @@ export function TimetableExecutionView({
   const [activeHeavyTemplate, setActiveHeavyTemplate] = useState<HeavyInterruptTemplate | null>(null);
   const [heavySubject, setHeavySubject] = useState('');
   const [expandedIssueIds, setExpandedIssueIds] = useState<ReadonlySet<number>>(() => new Set());
-  const dropzoneRef = useRef<HTMLDivElement>(null);
-  const resizeDragRef = useRef<ResizeDrag | null>(null);
   const heavySelectedRef = useRef<string | null>(null);
 
   const entityById = useMemo(() => {
@@ -175,14 +133,6 @@ export function TimetableExecutionView({
     }
     return map;
   }, [data.entities]);
-
-  const trackerNameById = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const tracker of data.lists.trackers ?? []) {
-      map.set(tracker.id, tracker.name);
-    }
-    return map;
-  }, [data.lists.trackers]);
 
   const columnById = useMemo(() => {
     const map = new Map<number, { name: string; isClosed: boolean }>();
@@ -252,10 +202,6 @@ export function TimetableExecutionView({
     ))
   ), [closedIssueIds, extraIssueSet, rootIssues, targetStatusSet]);
 
-  const layoutItems = useMemo(
-    () => computeTimelineSlotLayout(dailyState.slots),
-    [dailyState.slots],
-  );
   const fixedBands = useMemo(() => resolveEffectiveFixedBands(settings, labels), [labels, settings]);
 
   const toggleSubtasks = (issueId: number) => {
@@ -265,57 +211,6 @@ export function TimetableExecutionView({
       else next.add(issueId);
       return next;
     });
-  };
-
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const movedSlotRaw = event.dataTransfer.getData(DRAG_SLOT_MOVE_MIME);
-    const issueRaw = movedSlotRaw
-      || event.dataTransfer.getData(DRAG_ISSUE_MIME)
-      || event.dataTransfer.getData('text/plain');
-    const issueId = parseIssueId(issueRaw);
-    if (issueId === null || !dropzoneRef.current) return;
-
-    const dropMinutes = computeDropMinutes(event.clientY, dropzoneRef.current.getBoundingClientRect());
-    const existingSlot = dailyState.slots[String(issueId)];
-    onPlaceOrMoveSlot(issueId, dropMinutes, existingSlot?.durationMinutes);
-  };
-
-  const handleResizePointerDown = (
-    event: React.PointerEvent<HTMLDivElement>,
-    issueId: number,
-    durationMinutes: number,
-  ) => {
-    event.stopPropagation();
-    resizeDragRef.current = {
-      issueId,
-      startY: event.clientY,
-      startDuration: durationMinutes,
-      pointerId: event.pointerId,
-    };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-
-  const handleResizePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const active = resizeDragRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    event.stopPropagation();
-    const deltaMinutes = (event.clientY - active.startY) / PIXELS_PER_MINUTE;
-    onResizeSlot(active.issueId, active.startDuration + deltaMinutes);
-  };
-
-  const handleResizePointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
-    const active = resizeDragRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    event.stopPropagation();
-    resizeDragRef.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
-  };
-
-  const unrecordedLabel = (seconds: number): string => {
-    const minutes = Math.ceil(seconds / 60);
-    const template = labels.timetable_exec_unrecorded_minutes ?? 'Unrecorded %{minutes}m';
-    return template.replace('%{minutes}', String(minutes));
   };
 
   const activeTimer = dailyState.timer;
@@ -331,14 +226,6 @@ export function TimetableExecutionView({
     '%{count}',
     String(unrecordedIssueIds.length),
   );
-
-  const activeClassFor = (issueId: number): string => {
-    if (activeTimer.issueId !== issueId) return '';
-    if (activeTimer.mode === 'focus') return ' is-active-focus';
-    if (activeTimer.mode === 'light_interruption') return ' is-active-interruption';
-    if (activeTimer.mode === 'heavy_interruption') return ' is-active-heavy';
-    return '';
-  };
 
   const openHeavyTemplateInput = (template: HeavyInterruptTemplate) => {
     setHeavyMenuOpen(false);
@@ -664,8 +551,8 @@ export function TimetableExecutionView({
         </div>
       ) : null}
 
-      <div className="rk-timetable-exec-body">
-        <aside className="rk-timetable-left-pane" aria-label={targetColumnLabel}>
+      <div className="rk-timetable-pane-bar">
+        <div className="rk-timetable-pane-bar-left" aria-label={targetColumnLabel}>
           <div className="rk-timetable-pane-header">
             <span className="rk-timetable-pane-title">
               {targetColumnLabel} ({leftPaneIssues.length})
@@ -724,114 +611,9 @@ export function TimetableExecutionView({
               )}
             </div>
           ) : null}
+        </div>
 
-          <div className="rk-timetable-card-list">
-            {displayedLeftIssues.length === 0 ? (
-              <div className="rk-timetable-empty">
-                {labels.timetable_exec_left_empty ?? 'No issues in the selected target columns.'}
-              </div>
-            ) : (
-              displayedLeftIssues.map((issue) => {
-                const isPlaced = Boolean(dailyState.slots[String(issue.id)]);
-                const unrecordedSeconds = dailyState.dailyLogs[String(issue.id)]?.unrecordedSeconds ?? 0;
-                const childIds = data.tree?.children_by_parent_id?.[String(issue.id)] ?? [];
-                const subtasks = childIds
-                  .map((childId) => entityById.get(childId))
-                  .filter((child): child is BoardIssueEntity => Boolean(child));
-                const isExpanded = expandedIssueIds.has(issue.id);
-                const trackerName = issue.tracker_id !== null ? trackerNameById.get(issue.tracker_id) : undefined;
-                const isClosed = closedIssueIds.has(issue.id);
-
-                return (
-                  <article
-                    key={issue.id}
-                    className={`rk-timetable-card${isPlaced ? ' is-placed' : ''}${unrecordedSeconds > 0 ? ' has-unrecorded' : ''}${activeClassFor(issue.id)}`}
-                    draggable
-                    data-testid={`timetable-left-card-${issue.id}`}
-                    onDragStart={(event) => {
-                      event.dataTransfer.effectAllowed = 'copyMove';
-                      event.dataTransfer.setData(DRAG_ISSUE_MIME, String(issue.id));
-                      event.dataTransfer.setData('text/plain', String(issue.id));
-                    }}
-                  >
-                    <div className="rk-timetable-card-head">
-                      <div className="rk-timetable-card-title">
-                        #{issue.id} {issue.subject}
-                      </div>
-                      {onStartFocus ? (
-                        <button
-                          type="button"
-                          className="rk-timetable-play-btn"
-                          aria-label={`${labels.timetable_timer_start ?? 'Start focus timer'} #${issue.id}`}
-                          draggable={false}
-                          onMouseDown={stopDragPropagation}
-                          onDragStart={(event) => {
-                            event.stopPropagation();
-                            event.preventDefault();
-                          }}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onStartFocus(issue.id);
-                          }}
-                        >
-                          ▶
-                        </button>
-                      ) : null}
-                    </div>
-                    <div className="rk-timetable-card-meta">
-                      {trackerName ? <span>{trackerName}</span> : null}
-                      {issue.project?.name ? <span>{issue.project.name}</span> : null}
-                      {issue.priority_name ? <span className="rk-timetable-badge">{issue.priority_name}</span> : null}
-                      {issue.due_date ? <span>{issue.due_date}</span> : null}
-                      {typeof issue.done_ratio === 'number' ? <span>{issue.done_ratio}%</span> : null}
-                      {isClosed ? <span className="rk-timetable-badge is-closed">{labels.timetable_exec_closed_badge ?? 'Closed'}</span> : null}
-                      {unrecordedSeconds > 0 ? (
-                        <span className="rk-timetable-badge is-warn">
-                          {unrecordedLabel(unrecordedSeconds)}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    {subtasks.length > 0 ? (
-                      <>
-                        <button
-                          type="button"
-                          className="rk-timetable-subtask-toggle"
-                          aria-expanded={isExpanded}
-                          aria-label={`${labels.timetable_exec_subtasks_toggle ?? 'Toggle subtasks'} #${issue.id}`}
-                          draggable={false}
-                          onMouseDown={stopDragPropagation}
-                          onDragStart={(event) => {
-                            event.stopPropagation();
-                            event.preventDefault();
-                          }}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            toggleSubtasks(issue.id);
-                          }}
-                        >
-                          <span>{isExpanded ? '▾' : '▸'}</span>
-                          <span>{subtasks.length}</span>
-                        </button>
-                        {isExpanded ? (
-                          <ul className="rk-timetable-subtask-list">
-                            {subtasks.map((subtask) => (
-                              <li key={subtask.id} className={closedIssueIds.has(subtask.id) ? 'is-closed' : undefined}>
-                                #{subtask.id} {subtask.subject}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </article>
-                );
-              })
-            )}
-          </div>
-        </aside>
-
-        <div className="rk-timetable-right-pane">
+        <div className="rk-timetable-pane-bar-right">
           <div className="rk-timetable-pane-header">
             <span className="rk-timetable-pane-title">
               {labels.timetable_exec_timeline_title ?? "Today's Timeline (09:00–18:00)"}
@@ -866,179 +648,26 @@ export function TimetableExecutionView({
               </button>
             </div>
           </div>
-
-          <div className="rk-timetable-timeline-scroll">
-            <div className="rk-timetable-timeline-grid" style={{ height: `${TIMELINE_HEIGHT_PX}px` }}>
-              <div className="rk-timetable-hour-rail" aria-hidden="true">
-                {HOUR_TICKS.map((minutes) => (
-                  <div
-                    key={minutes}
-                    className="rk-timetable-hour-label"
-                    style={{ top: `${minutesToTopPx(minutes)}px` }}
-                  >
-                    {formatMinutesAsTime(minutes)}
-                  </div>
-                ))}
-              </div>
-
-              <div
-                ref={dropzoneRef}
-                className="rk-timetable-dropzone"
-                data-testid="timetable-timeline-dropzone"
-                style={{ height: `${TIMELINE_HEIGHT_PX}px` }}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                }}
-                onDrop={handleDrop}
-              >
-                {HOUR_TICKS.map((minutes) => (
-                  <div
-                    key={minutes}
-                    className="rk-timetable-hour-line"
-                    style={{ top: `${minutesToTopPx(minutes)}px` }}
-                  />
-                ))}
-
-                {fixedBands.map((band) => (
-                  <div
-                    key={band.id}
-                    className={`rk-timetable-band${band.tone === 'break' ? ' is-break' : ''}`}
-                    aria-hidden="true"
-                    style={{
-                      top: `${minutesToTopPx(band.startMinutes)}px`,
-                      height: `${(band.endMinutes - band.startMinutes) * PIXELS_PER_MINUTE}px`,
-                    }}
-                  >
-                    {formatMinutesAsTime(band.startMinutes)}–{formatMinutesAsTime(band.endMinutes)} {band.label}
-                  </div>
-                ))}
-
-                {layoutItems.length === 0 ? (
-                  <div className="rk-timetable-timeline-empty">
-                    {labels.timetable_exec_timeline_empty ?? 'Drag a card from the left pane here to place a 30-minute slot.'}
-                  </div>
-                ) : null}
-
-                {layoutItems.map((item) => {
-                  const { slot, columnIndex, columnCount, isOverlapping } = item;
-                  const issue = entityById.get(slot.issueId);
-                  const trackerName = issue && issue.tracker_id !== null ? trackerNameById.get(issue.tracker_id) : undefined;
-                  const leftPercent = (columnIndex / columnCount) * 100;
-                  const widthPercent = 100 / columnCount;
-
-                  return (
-                    <div
-                      key={slot.issueId}
-                      className={`rk-timetable-slot${isOverlapping ? ' is-overlapping' : ''}${activeClassFor(slot.issueId)}`}
-                      data-testid={`timetable-slot-${slot.issueId}`}
-                      data-overlapping={isOverlapping ? 'true' : 'false'}
-                      style={{
-                        top: `${minutesToTopPx(slot.startMinutes)}px`,
-                        height: `${Math.max(slot.durationMinutes * PIXELS_PER_MINUTE, 22)}px`,
-                        left: `${leftPercent}%`,
-                        width: `${widthPercent}%`,
-                      }}
-                    >
-                      <div
-                        className="rk-timetable-slot-card"
-                        draggable
-                        onDragStart={(event) => {
-                          event.stopPropagation();
-                          event.dataTransfer.effectAllowed = 'move';
-                          event.dataTransfer.setData(DRAG_SLOT_MOVE_MIME, String(slot.issueId));
-                          event.dataTransfer.setData(DRAG_ISSUE_MIME, String(slot.issueId));
-                          event.dataTransfer.setData('text/plain', String(slot.issueId));
-                        }}
-                      >
-                        <div className="rk-timetable-slot-head">
-                          <span className="rk-timetable-slot-title">
-                            #{slot.issueId}{issue ? ` ${issue.subject}` : ''}
-                          </span>
-                          <div className="rk-timetable-slot-actions">
-                            {onStartFocus ? (
-                              <button
-                                type="button"
-                                className="rk-timetable-play-btn"
-                                aria-label={`${labels.timetable_timer_start ?? 'Start focus timer'} slot #${slot.issueId}`}
-                                draggable={false}
-                                onMouseDown={stopDragPropagation}
-                                onDragStart={(event) => {
-                                  event.stopPropagation();
-                                  event.preventDefault();
-                                }}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  onStartFocus(slot.issueId);
-                                }}
-                              >
-                                ▶
-                              </button>
-                            ) : null}
-                            <span className="rk-timetable-slot-time">{formatSlotTimeRange(slot, labels.timetable_record_minutes_chip)}</span>
-                            <button
-                              type="button"
-                              className="rk-timetable-slot-remove"
-                              aria-label={`${labels.timetable_exec_remove_slot ?? 'Remove slot'} #${slot.issueId}`}
-                              draggable={false}
-                              onMouseDown={stopDragPropagation}
-                              onDragStart={(event) => {
-                                event.stopPropagation();
-                                event.preventDefault();
-                              }}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onRemoveSlot(slot.issueId);
-                              }}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="rk-timetable-slot-meta">
-                          <span>{trackerName ?? ''}</span>
-                          {isOverlapping ? (
-                            <span className="rk-timetable-badge is-warn">
-                              {labels.timetable_exec_overlap_badge ?? 'Overlap'}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        <div
-                          className="rk-timetable-resize-handle"
-                          role="separator"
-                          aria-orientation="horizontal"
-                          aria-label={`${labels.timetable_exec_resize_slot ?? 'Resize slot duration'} #${slot.issueId}`}
-                          data-testid={`timetable-resize-${slot.issueId}`}
-                          tabIndex={0}
-                          draggable={false}
-                          onDragStart={(event) => {
-                            event.stopPropagation();
-                            event.preventDefault();
-                          }}
-                          onPointerDown={(event) => handleResizePointerDown(event, slot.issueId, slot.durationMinutes)}
-                          onPointerMove={handleResizePointerMove}
-                          onPointerUp={handleResizePointerEnd}
-                          onPointerCancel={handleResizePointerEnd}
-                          onKeyDown={(event) => {
-                            if (event.key === 'ArrowDown') {
-                              event.preventDefault();
-                              onResizeSlot(slot.issueId, slot.durationMinutes + TIMELINE_SNAP_MINUTES);
-                            } else if (event.key === 'ArrowUp') {
-                              event.preventDefault();
-                              onResizeSlot(slot.issueId, slot.durationMinutes - TIMELINE_SNAP_MINUTES);
-                            }
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
         </div>
       </div>
+
+      <TimetableCanvasBoard
+        data={data}
+        leftIssues={displayedLeftIssues}
+        dailyState={dailyState}
+        fixedBands={fixedBands}
+        closedIssueIds={closedIssueIds}
+        expandedIssueIds={expandedIssueIds}
+        labels={labels}
+        fontSize={fontSize}
+        cardDisplayMode={cardDisplayMode}
+        colorTheme={colorTheme}
+        onToggleSubtasks={toggleSubtasks}
+        onPlaceOrMoveSlot={onPlaceOrMoveSlot}
+        onResizeSlot={onResizeSlot}
+        onRemoveSlot={onRemoveSlot}
+        onStartFocus={onStartFocus}
+      />
 
       {rolloverVisible && rolloverSummary ? (
         <TimetableRolloverModal

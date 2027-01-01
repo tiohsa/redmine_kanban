@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardData } from '../../model/board/types';
@@ -179,39 +179,64 @@ const TODAY = '2026-12-31';
 const DAILY_KEY = 'rk_timetable_daily:/projects/demo/kanban:user:7';
 const SETTINGS_KEY = 'rk_timetable_settings:/projects/demo/kanban:user:7';
 
-function createDataTransfer(initial: Record<string, string> = {}) {
-  const store = new Map<string, string>(Object.entries(initial));
+function createCanvasContextStub(): CanvasRenderingContext2D {
+  const noop = () => {};
   return {
-    effectAllowed: 'all',
-    setData: (type: string, value: string) => {
-      store.set(type, value);
-    },
-    getData: (type: string) => store.get(type) ?? '',
-  };
+    save: noop,
+    restore: noop,
+    setTransform: noop,
+    scale: noop,
+    translate: noop,
+    clearRect: noop,
+    clip: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    quadraticCurveTo: noop,
+    arc: noop,
+    rect: noop,
+    fillRect: noop,
+    strokeRect: noop,
+    setLineDash: noop,
+    fill: noop,
+    stroke: noop,
+    fillText: noop,
+    measureText: (text: string) => ({ width: text.length * 7 }) as TextMetrics,
+    fillStyle: '#000000',
+    strokeStyle: '#000000',
+    lineWidth: 1,
+    font: '',
+    textBaseline: 'top',
+    textAlign: 'left',
+    shadowColor: 'transparent',
+    shadowBlur: 0,
+    shadowOffsetY: 0,
+    globalAlpha: 1,
+  } as unknown as CanvasRenderingContext2D;
 }
 
-function fireDropAt(element: HTMLElement, clientY: number, dataTransfer: ReturnType<typeof createDataTransfer>) {
-  const dropEvent = createEvent.drop(element);
-  Object.defineProperty(dropEvent, 'clientY', { value: clientY });
-  Object.defineProperty(dropEvent, 'dataTransfer', { value: dataTransfer });
-  fireEvent(element, dropEvent);
-}
-
-function mockDropzoneRect(element: HTMLElement) {
+function mockCanvasRect(element: HTMLElement) {
   Object.defineProperty(element, 'getBoundingClientRect', {
     configurable: true,
     value: () => ({
       top: 0,
-      bottom: 810,
+      bottom: 840,
       left: 0,
-      right: 600,
-      width: 600,
-      height: 810,
+      right: 960,
+      width: 960,
+      height: 840,
       x: 0,
       y: 0,
       toJSON: () => ({}),
     }),
   });
+}
+
+function dragCanvasPointer(canvas: HTMLElement, fromX: number, fromY: number, toX: number, toY: number, pointerId = 1) {
+  fireEvent.pointerDown(canvas, { pointerId, clientX: fromX, clientY: fromY, button: 0 });
+  fireEvent.pointerMove(canvas, { pointerId, clientX: toX, clientY: toY });
+  fireEvent.pointerUp(canvas, { pointerId, clientX: toX, clientY: toY });
 }
 
 function Harness({ data = SAMPLE_BOARD }: { data?: BoardData }) {
@@ -232,6 +257,9 @@ function Harness({ data = SAMPLE_BOARD }: { data?: BoardData }) {
       onRemoveSlot={dailyHook.remove}
       onClearUnclosed={dailyHook.clearUnclosed}
       onAddExtraIssue={dailyHook.addExtraIssue}
+      fontSize={13}
+      cardDisplayMode="standard"
+      colorTheme="light"
     />
   );
 }
@@ -246,12 +274,17 @@ function renderHarness(data: BoardData = SAMPLE_BOARD) {
 }
 
 describe('TimetableExecutionView', () => {
+  let originalGetContext: typeof HTMLCanvasElement.prototype.getContext;
+
   beforeEach(() => {
     localStorage.clear();
+    originalGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => createCanvasContextStub()) as unknown as typeof HTMLCanvasElement.prototype.getContext;
   });
 
   afterEach(() => {
     cleanup();
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
   });
 
   it('switches from Kanban toolbar button left of display settings and preserves board when returning', async () => {
@@ -303,23 +336,27 @@ describe('TimetableExecutionView', () => {
 
   it('places, moves without duplicating, clamps out-of-range drops, and filters unplaced cards', () => {
     renderHarness();
-    const dropzone = screen.getByTestId('timetable-timeline-dropzone');
-    mockDropzoneRect(dropzone);
+    const canvas = screen.getByTestId('timetable-canvas');
+    mockCanvasRect(canvas);
 
-    fireDropAt(dropzone, 67.5, createDataTransfer({ 'application/x-kanban-issue-id': '10' }));
+    // Card 10 starts at y=10..112; dropzone starts at y=12 (09:00), 1.5px/min.
+    // y=79.5 -> 67.5px -> 45min -> 09:45–10:15 (30m)
+    dragCanvasPointer(canvas, 120, 40, 520, 79.5, 1);
     expect(screen.getByTestId('timetable-slot-10').textContent).toContain('09:45–10:15 (30分)');
 
     fireEvent.click(screen.getByRole('button', { name: '未配置のみ' }));
     expect(screen.queryByTestId('timetable-left-card-10')).toBeNull();
     expect(screen.getByTestId('timetable-left-card-40')).toBeTruthy();
 
-    fireDropAt(dropzone, 9999, createDataTransfer({ 'application/x-kanban-slot-issue-id': '10' }));
+    // Drag slot 10 (y=79.5..124.5) far below 18:00 -> clamped to 17:45–18:00 (15m)
+    dragCanvasPointer(canvas, 520, 95, 520, 9999, 2);
     expect(screen.getAllByTestId('timetable-slot-10')).toHaveLength(1);
     expect(screen.getByTestId('timetable-slot-10').textContent).toContain('17:45–18:00 (15分)');
     fireEvent.keyDown(screen.getByTestId('timetable-resize-10'), { key: 'ArrowDown' });
     expect(screen.getByTestId('timetable-slot-10').textContent).toContain('17:45–18:00 (15分)');
 
-    fireDropAt(dropzone, -200, createDataTransfer({ 'application/x-kanban-slot-issue-id': '10' }));
+    // Drag slot 10 (17:45 at y=799.5..822) above 09:00 -> clamped to 09:00–09:15 (15m)
+    dragCanvasPointer(canvas, 520, 810, 520, -200, 3);
     expect(screen.getByTestId('timetable-slot-10').textContent).toContain('09:00–09:15 (15分)');
   });
 
