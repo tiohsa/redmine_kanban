@@ -85,7 +85,13 @@ describe('timetableCanvasLayout', () => {
     expect(scrolledToggle).toEqual({ kind: 'left_subtask_toggle', issueId: 10 });
     expect(slotRemove).toEqual({ kind: 'slot_remove', issueId: 10 });
     expect(slotResize).toEqual({ kind: 'slot_resize', issueId: 10, startMinutes: 600, durationMinutes: 60 });
-    expect(slotBody).toEqual({ kind: 'slot_body', issueId: 10, startMinutes: 600, durationMinutes: 60 });
+    expect(slotBody).toEqual({
+      kind: 'slot_body',
+      issueId: 10,
+      startMinutes: 600,
+      durationMinutes: 60,
+      body: { x: 380, y: 100, width: 240, height: 90 },
+    });
   });
 });
 
@@ -106,7 +112,47 @@ describe('timetableDragInteraction', () => {
     expect(slightMove.phase).toBe('pressed');
 
     const overTimeline = advanceTimetablePointer(slightMove, { x: dropzone.x + 120, y: dropzone.y + 68 }, dropzone, 0);
-    expect(overTimeline).toMatchObject({ phase: 'dragging', previewStartMinutes: 585 });
+    expect(overTimeline).toMatchObject({ phase: 'dragging', previewStartMinutes: 570 });
+  });
+
+  it('aligns preview start time to the dragged card top edge with right scroll offset', () => {
+    const pressed = startTimetableCardPress({
+      issueId: 10,
+      source: 'left',
+      pointerId: 1,
+      point: { x: 100, y: 90 },
+      offset: { x: 40, y: 80 },
+      durationMinutes: 30,
+    });
+
+    // Card top = (12 + 150 - 80) + 90 = 172 -> (172 - 12) / 1.5 = 106.67m -> 645 (10:45).
+    const dragged = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 150 }, dropzone, 90);
+    expect(dragged).toMatchObject({ phase: 'dragging', previewStartMinutes: 645 });
+  });
+
+  it('clamps preview start time to 09:00-17:45 when the dragged card top extends past timeline bounds', () => {
+    const pressedLow = startTimetableCardPress({
+      issueId: 10,
+      source: 'left',
+      pointerId: 1,
+      point: { x: 100, y: 90 },
+      offset: { x: 40, y: 80 },
+      durationMinutes: 30,
+    });
+    const aboveTop = advanceTimetablePointer(pressedLow, { x: dropzone.x + 100, y: dropzone.y + 20 }, dropzone, 0);
+
+    const pressedHigh = startTimetableCardPress({
+      issueId: 10,
+      source: 'left',
+      pointerId: 2,
+      point: { x: 100, y: 30 },
+      offset: { x: 40, y: 20 },
+      durationMinutes: 30,
+    });
+    const belowBottom = advanceTimetablePointer(pressedHigh, { x: dropzone.x + 100, y: dropzone.y + 900 }, dropzone, 0);
+
+    expect(aboveTop).toMatchObject({ phase: 'dragging', previewStartMinutes: 540 });
+    expect(belowBottom).toMatchObject({ phase: 'dragging', previewStartMinutes: 1065 });
   });
 
   it('clears preview outside timeline dropzone and finishes with cancel', () => {

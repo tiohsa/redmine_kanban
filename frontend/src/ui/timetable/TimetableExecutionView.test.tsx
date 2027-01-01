@@ -339,9 +339,9 @@ describe('TimetableExecutionView', () => {
     const canvas = screen.getByTestId('timetable-canvas');
     mockCanvasRect(canvas);
 
-    // Card 10 starts at y=10..112; dropzone starts at y=12 (09:00), 1.5px/min.
-    // y=79.5 -> 67.5px -> 45min -> 09:45–10:15 (30m)
-    dragCanvasPointer(canvas, 120, 40, 520, 79.5, 1);
+    // Card 10 starts at y=10; grabbing at y=40 gives offset.y=30.
+    // Dropping at y=109.5 puts card top at 79.5 -> 67.5px from dropzone.y(12) -> 45min -> 09:45–10:15 (30m)
+    dragCanvasPointer(canvas, 120, 40, 520, 109.5, 1);
     expect(screen.getByTestId('timetable-slot-10').textContent).toContain('09:45–10:15 (30分)');
 
     fireEvent.click(screen.getByRole('button', { name: '未配置のみ' }));

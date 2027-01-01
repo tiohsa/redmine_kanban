@@ -88,13 +88,14 @@ export function startTimetableResize(params: {
 
 function computeDropPreviewStartMinutes(
   point: { x: number; y: number },
+  offsetY: number,
   dropzoneRect: Rect,
   rightScroll: number,
 ): number | null {
   if (dropzoneRect.width <= 0 || dropzoneRect.height <= 0) return null;
   const insideX = point.x >= dropzoneRect.x && point.x <= dropzoneRect.x + dropzoneRect.width;
   if (!insideX) return null;
-  const contentY = point.y + rightScroll;
+  const contentY = (point.y - offsetY) + rightScroll;
   const ratio = (contentY - dropzoneRect.y) / dropzoneRect.height;
   const rawMinutes = TIMELINE_START_MINUTES + ratio * TIMELINE_MINUTES_SPAN;
   const snapped = snapToQuarterHour(rawMinutes);
@@ -135,7 +136,7 @@ export function advanceTimetablePointer(
     : 'pressed';
 
   const previewStartMinutes = nextPhase === 'dragging'
-    ? computeDropPreviewStartMinutes(point, dropzoneRect, rightScroll)
+    ? computeDropPreviewStartMinutes(point, state.offset.y, dropzoneRect, rightScroll)
     : null;
 
   return {

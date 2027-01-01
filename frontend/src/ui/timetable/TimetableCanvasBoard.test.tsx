@@ -9,28 +9,75 @@ import { TimetableCanvasBoard } from './TimetableCanvasBoard';
 
 function createContextSpy() {
   const drawnTexts: string[] = [];
+  const overlayTexts: string[] = [];
+  const overlayCardFills: Array<{ topY: number; bottomY: number }> = [];
+  const dashedStrokeRects: Array<{ topY: number; bottomY: number }> = [];
+  let pathMinY = Number.POSITIVE_INFINITY;
+  let pathMaxY = Number.NEGATIVE_INFINITY;
+  let currentDash: number[] = [];
+  const stateStack: Array<{ globalAlpha: number; dash: number[] }> = [];
+
+  const recordY = (y: number) => {
+    if (y < pathMinY) pathMinY = y;
+    if (y > pathMaxY) pathMaxY = y;
+  };
+
   const ctx = {
-    save: vi.fn(),
-    restore: vi.fn(),
+    save: vi.fn(() => {
+      stateStack.push({ globalAlpha: ctx.globalAlpha, dash: currentDash });
+    }),
+    restore: vi.fn(() => {
+      const prev = stateStack.pop();
+      if (prev) {
+        ctx.globalAlpha = prev.globalAlpha;
+        currentDash = prev.dash;
+      }
+    }),
     setTransform: vi.fn(),
     scale: vi.fn(),
     translate: vi.fn(),
     clearRect: vi.fn(),
     clip: vi.fn(),
-    beginPath: vi.fn(),
+    beginPath: vi.fn(() => {
+      pathMinY = Number.POSITIVE_INFINITY;
+      pathMaxY = Number.NEGATIVE_INFINITY;
+    }),
     closePath: vi.fn(),
-    moveTo: vi.fn(),
-    lineTo: vi.fn(),
-    quadraticCurveTo: vi.fn(),
+    moveTo: vi.fn((_x: number, y: number) => {
+      recordY(y);
+    }),
+    lineTo: vi.fn((_x: number, y: number) => {
+      recordY(y);
+    }),
+    quadraticCurveTo: vi.fn((_cpx: number, cpy: number, _x: number, y: number) => {
+      recordY(cpy);
+      recordY(y);
+    }),
     arc: vi.fn(),
-    rect: vi.fn(),
+    rect: vi.fn((_x: number, y: number, _w: number, h: number) => {
+      recordY(y);
+      recordY(y + h);
+    }),
     fillRect: vi.fn(),
     strokeRect: vi.fn(),
-    setLineDash: vi.fn(),
-    fill: vi.fn(),
-    stroke: vi.fn(),
+    setLineDash: vi.fn((segments: number[]) => {
+      currentDash = segments;
+    }),
+    fill: vi.fn(() => {
+      if (ctx.globalAlpha === 0.9 && Number.isFinite(pathMinY) && Number.isFinite(pathMaxY)) {
+        overlayCardFills.push({ topY: pathMinY, bottomY: pathMaxY });
+      }
+    }),
+    stroke: vi.fn(() => {
+      if (currentDash.length > 0 && Number.isFinite(pathMinY) && Number.isFinite(pathMaxY)) {
+        dashedStrokeRects.push({ topY: pathMinY, bottomY: pathMaxY });
+      }
+    }),
     fillText: vi.fn((text: string) => {
       drawnTexts.push(text);
+      if (ctx.globalAlpha === 0.9) {
+        overlayTexts.push(text);
+      }
     }),
     measureText: (text: string) => ({ width: text.length * 7 }) as TextMetrics,
     fillStyle: '#000000',
@@ -44,7 +91,13 @@ function createContextSpy() {
     shadowOffsetY: 0,
     globalAlpha: 1,
   };
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, drawnTexts };
+  return {
+    ctx: ctx as unknown as CanvasRenderingContext2D,
+    drawnTexts,
+    overlayTexts,
+    overlayCardFills,
+    dashedStrokeRects,
+  };
 }
 
 function makeEntity(id: number, subject: string, attrs: Partial<BoardIssueEntity> = {}): BoardIssueEntity {
@@ -234,7 +287,8 @@ describe('TimetableCanvasBoard', () => {
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 80 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: 80 });
 
-    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 585, 30);
+    // Card 10 starts at y=10; grabbing at y=40 gives offset.y=30 -> card top at y=50 -> 565.3m -> 570.
+    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 570, 30);
   });
 
   it('moves an existing slot and resizes from its bottom handle via pointer drag', () => {
@@ -246,10 +300,11 @@ describe('TimetableCanvasBoard', () => {
     const canvas = screen.getByTestId('timetable-canvas');
 
     // Slot 10 (600–660) renders at y=102..192, resize handle y=184..192.
+    // Grabbing at y=130 gives offset.y=28 -> drop at y=147 puts slot top at 119 -> 611.3m -> 615.
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 460, clientY: 130, button: 0 });
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 460, clientY: 147 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 460, clientY: 147 });
-    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 630, 60);
+    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 615, 60);
 
     fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 460, clientY: 188, button: 0 });
     fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 460, clientY: 233 });
@@ -321,7 +376,7 @@ describe('TimetableCanvasBoard', () => {
     expect(capture.releasePointerCapture).toHaveBeenCalledTimes(1);
     expect(capture.releasePointerCapture).toHaveBeenCalledWith(1);
     expect(canvas.style.cursor).toBe('default');
-    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 585, 30);
+    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 570, 30);
   });
 
   it('completes drop without throwing when pointerup fires without active capture', () => {
@@ -336,7 +391,7 @@ describe('TimetableCanvasBoard', () => {
 
     expect(capture.releasePointerCapture).not.toHaveBeenCalled();
     expect(canvas.style.cursor).toBe('default');
-    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 585, 30);
+    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 570, 30);
   });
 
   it('cleans up drag state and cursor on lostpointercapture without throwing', () => {
@@ -388,6 +443,72 @@ describe('TimetableCanvasBoard', () => {
       expect(canvas.style.cursor).toBe('default');
       expect(props.onResizeSlot).not.toHaveBeenCalled();
       expect(raf.spy.mock.calls.length).toBeGreaterThan(rafCallsBefore);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('draws full drag overlay card with unrecorded badge and expanded subtasks in standard mode and aligns dashed preview to card top', () => {
+    const raf = installRafQueue();
+    try {
+      const { props } = renderBoard({
+        dailyState: {
+          ...makeDailyState(),
+          dailyLogs: { '10': { unrecordedSeconds: 600, recordedSeconds: 0, extensionCount: 0 } },
+        },
+        expandedIssueIds: new Set([10]),
+        cardDisplayMode: 'standard',
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      spy.overlayTexts.length = 0;
+      spy.overlayCardFills.length = 0;
+      spy.dashedStrokeRects.length = 0;
+
+      // Card 10 starts at y=10; grabbing at y=80 gives offset.y=70.
+      // Moving to y=160 puts card top at 90 -> (90 - 12)/1.5 = 52m -> snapped 585 (09:45, y=79.5).
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 160 });
+      raf.flush();
+
+      expect(spy.overlayTexts).toContain('Unrecorded 10m');
+      expect(spy.overlayTexts.some((t) => t.includes('Alpha Child'))).toBe(true);
+      const overlayHeight = spy.overlayCardFills[0].bottomY - spy.overlayCardFills[0].topY;
+      expect(overlayHeight).toBeGreaterThan(90);
+      expect(spy.dashedStrokeRects[0].topY).toBe(79.5);
+
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: 160 });
+      expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 585, 30);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('draws compact drag overlay card in single_line mode matching display mode height and content', () => {
+    const raf = installRafQueue();
+    try {
+      renderBoard({
+        dailyState: {
+          ...makeDailyState(),
+          dailyLogs: { '10': { unrecordedSeconds: 600, recordedSeconds: 0, extensionCount: 0 } },
+        },
+        expandedIssueIds: new Set([10]),
+        cardDisplayMode: 'single_line',
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      spy.overlayTexts.length = 0;
+      spy.overlayCardFills.length = 0;
+
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 20, button: 0 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 120 });
+      raf.flush();
+
+      expect(spy.overlayTexts.some((t) => t.includes('Alpha'))).toBe(true);
+      expect(spy.overlayTexts).toContain('Unrecorded 10m');
+      expect(spy.overlayTexts.some((t) => t.includes('Alpha Child'))).toBe(false);
+      const overlayHeight = spy.overlayCardFills[0].bottomY - spy.overlayCardFills[0].topY;
+      expect(overlayHeight).toBeLessThan(50);
     } finally {
       raf.restore();
     }

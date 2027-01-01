@@ -79,7 +79,7 @@ export type TimetableHitTarget =
   | { kind: 'slot_play'; issueId: number }
   | { kind: 'slot_remove'; issueId: number }
   | { kind: 'slot_resize'; issueId: number; startMinutes: number; durationMinutes: number }
-  | { kind: 'slot_body'; issueId: number; startMinutes: number; durationMinutes: number }
+  | { kind: 'slot_body'; issueId: number; startMinutes: number; durationMinutes: number; body: Rect }
   | { kind: 'none' };
 
 export function minutesToTimelineY(minutes: number): number {
@@ -227,6 +227,7 @@ export function hitTestTimetableCanvas(
         issueId: slot.issueId,
         startMinutes: slot.startMinutes,
         durationMinutes: slot.durationMinutes,
+        body: slot.body,
       };
     }
   }

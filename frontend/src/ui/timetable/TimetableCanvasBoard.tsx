@@ -14,6 +14,7 @@ import {
 } from '../../model/timetable/layout';
 import type { FixedBand, TimetableDailyState } from '../../model/timetable/types';
 import type { CardDisplayMode, KanbanColorTheme } from '../useKanbanPreferences';
+import { measureTimetableCardHeight } from '../board/BoardLayout';
 import { roundedRect } from '../board/canvasGeometry';
 import {
   createSubjectLineMeasurer,
@@ -226,6 +227,8 @@ export function TimetableCanvasBoard({
       }
       : dailyState.slots;
 
+    const measureSubjectLines = createSubjectLineMeasurer(ctx);
+
     const geometry = computeTimetableCanvasGeometry({
       canvasWidth: currentSize.width,
       canvasHeight: currentSize.height,
@@ -237,7 +240,7 @@ export function TimetableCanvasBoard({
       fontSize,
       cardDisplayMode,
       currentProjectId: data.meta.project_id,
-      measureSubjectLines: createSubjectLineMeasurer(ctx),
+      measureSubjectLines,
     });
     geometryRef.current = geometry;
 
@@ -420,7 +423,17 @@ export function TimetableCanvasBoard({
       const draggedIssue = cardIssueById.get(pointerState.issueId);
       if (draggedIssue) {
         const overlayWidth = Math.max(180, Math.min(LEFT_PANE_WIDTH - 20, geometry.dropzoneRect.width));
-        const overlayHeight = Math.min(96, Math.max(40, pointerState.durationMinutes * PIXELS_PER_MINUTE));
+        const unrecordedSeconds = dailyState.dailyLogs[String(draggedIssue.id)]?.unrecordedSeconds ?? 0;
+        const subtasksExpanded = expandedIssueIds.has(draggedIssue.id);
+        const overlayHeight = measureTimetableCardHeight(draggedIssue, metrics, {
+          measureSubjectLines,
+          fontSize,
+          cardWidth: overlayWidth,
+          currentProjectId: data.meta.project_id,
+          cardDisplayMode,
+          subtasksExpanded,
+          hasUnrecordedBadge: unrecordedSeconds > 0,
+        });
         ctx.save();
         ctx.globalAlpha = 0.9;
         drawTimetableCard(
@@ -439,7 +452,10 @@ export function TimetableCanvasBoard({
           fontSize,
           cardDisplayMode,
           {
+            placed: Boolean(dailyState.slots[String(draggedIssue.id)]),
             activeTimerMode: activeTimerModeFor(dailyState, draggedIssue.id),
+            unrecordedLabel: unrecordedSeconds > 0 ? formatUnrecordedLabel(unrecordedSeconds, labels) : null,
+            subtasksExpanded,
             labels,
           },
         );
@@ -543,12 +559,17 @@ export function TimetableCanvasBoard({
       return;
     }
     if (hit.kind === 'slot_body') {
+      const dropzoneWidth = geometryRef.current?.dropzoneRect.width ?? LEFT_PANE_WIDTH;
+      const overlayWidth = Math.max(180, Math.min(LEFT_PANE_WIDTH - 20, dropzoneWidth));
       pointerRef.current = startTimetableCardPress({
         issueId: hit.issueId,
         source: 'slot',
         pointerId: event.pointerId,
         point,
-        offset: { x: 40, y: 16 },
+        offset: {
+          x: Math.max(0, Math.min(overlayWidth, point.x - hit.body.x)),
+          y: point.y + scrollRef.current.right - hit.body.y,
+        },
         durationMinutes: hit.durationMinutes,
       });
       event.currentTarget.setPointerCapture?.(event.pointerId);
