@@ -6,13 +6,19 @@ import {
   type TimetableSettingsDraft,
 } from '../../application/timetable/useTimetableSettings';
 import {
+  DEFAULT_LEFT_PANE_WIDTH_DOUBLE,
+  DEFAULT_LEFT_PANE_WIDTH_SINGLE,
+  MAX_LEFT_PANE_WIDTH,
+  MIN_LEFT_PANE_WIDTH,
   TIMELINE_END_MINUTES,
   TIMELINE_SNAP_MINUTES,
+  TIMELINE_SNAP_OPTIONS,
   TIMELINE_START_MINUTES,
   resolveDefaultFixedBands,
 } from '../../model/timetable/defaults';
 import {
   resolveEffectiveFixedBands,
+  resolveSnapMinutes,
   toggleTargetStatusId,
   validateFixedBands,
 } from '../../model/timetable/domain';
@@ -22,6 +28,7 @@ import type {
   HeavyInterruptTemplate,
   TimetableActivity,
   TimetableSettings,
+  TimetableSnapMinutes,
   TimetableStatusOption,
 } from '../../model/timetable/types';
 
@@ -146,12 +153,19 @@ function TimetableSettingsForm({
   const activityId = useId();
   const startStatusId = useId();
   const completeStatusId = useId();
+  const leftPaneWidthId = useId();
+  const snapMinutesId = useId();
 
   const [intakeInput, setIntakeInput] = useState(settings.intakeIssueId ? String(settings.intakeIssueId) : '');
   const [defaultActivityId, setDefaultActivityId] = useState<number | null>(settings.defaultActivityId);
   const [startStatus, setStartStatus] = useState<number | null>(settings.startStatusId);
   const [completeStatus, setCompleteStatus] = useState<number | null>(settings.completeStatusId);
   const [targetStatusIds, setTargetStatusIds] = useState<number[]>(settings.targetStatusIds);
+  const [snapMinutes, setSnapMinutes] = useState<TimetableSnapMinutes>(() => resolveSnapMinutes(settings.snapMinutes));
+  const [leftPaneWidthInput, setLeftPaneWidthInput] = useState(
+    settings.leftPaneWidth !== undefined ? String(settings.leftPaneWidth) : '',
+  );
+  const [leftPaneWidthError, setLeftPaneWidthError] = useState<string | null>(null);
   const [templates, setTemplates] = useState<EditableTemplate[]>(() => toEditableTemplates(settings.heavyInterruptTemplates));
   const [templateEditorOpen, setTemplateEditorOpen] = useState(false);
   const [templateError, setTemplateError] = useState<string | null>(null);
@@ -174,6 +188,26 @@ function TimetableSettingsForm({
   const activityUnsetLabel = labels.timetable_settings_activity_unset ?? 'Project default';
   const targetStatusesLabel = labels.timetable_settings_target_statuses ?? 'Left pane target columns (1–2)';
   const targetStatusesHint = labels.timetable_settings_target_statuses_hint ?? 'Select at least 1 and at most 2 columns.';
+  const leftPaneWidthLabel = labels.timetable_settings_left_pane_width ?? 'Left pane width (px)';
+  const leftPaneWidthHint = (
+    labels.timetable_settings_left_pane_width_hint
+    ?? `Enter ${MIN_LEFT_PANE_WIDTH}–${MAX_LEFT_PANE_WIDTH} px, or leave blank for default.`
+  )
+    .replace('%{min}', String(MIN_LEFT_PANE_WIDTH))
+    .replace('%{max}', String(MAX_LEFT_PANE_WIDTH));
+  const leftPaneWidthInvalid = (
+    labels.timetable_settings_left_pane_width_invalid
+    ?? `Enter an integer between ${MIN_LEFT_PANE_WIDTH} and ${MAX_LEFT_PANE_WIDTH}.`
+  )
+    .replace('%{min}', String(MIN_LEFT_PANE_WIDTH))
+    .replace('%{max}', String(MAX_LEFT_PANE_WIDTH));
+  const leftPaneWidthResetLabel = labels.timetable_settings_left_pane_width_reset ?? 'Reset to default';
+  const snapMinutesLabel = labels.timetable_settings_snap_minutes ?? 'Snap step';
+  const snapMinutesHint = labels.timetable_settings_snap_minutes_hint ?? 'Increment used when placing, moving, or resizing slots on the timeline.';
+  const minuteUnitTemplate = labels.timetable_record_minutes_chip ?? '%{minutes}m';
+  const defaultLeftPaneWidthPlaceholder = targetStatusIds.length >= 2
+    ? String(DEFAULT_LEFT_PANE_WIDTH_DOUBLE)
+    : String(DEFAULT_LEFT_PANE_WIDTH_SINGLE);
   const unsetLabel = labels.timetable_heavy_unset ?? 'Default / Unset';
 
   const updateTemplate = (id: string, patch: Partial<EditableTemplate>) => {
@@ -309,6 +343,25 @@ function TimetableSettingsForm({
         .map((band) => ({ ...band, label: band.label.trim() }))
         .sort((a, b) => a.startMinutes - b.startMinutes || a.endMinutes - b.endMinutes);
     }
+    const trimmedWidth = leftPaneWidthInput.trim();
+    let parsedLeftPaneWidth: number | undefined;
+    if (trimmedWidth) {
+      if (!/^\d+$/.test(trimmedWidth)) {
+        setLeftPaneWidthError(leftPaneWidthInvalid);
+        return;
+      }
+      const numericWidth = Number(trimmedWidth);
+      if (
+        !Number.isSafeInteger(numericWidth)
+        || numericWidth < MIN_LEFT_PANE_WIDTH
+        || numericWidth > MAX_LEFT_PANE_WIDTH
+      ) {
+        setLeftPaneWidthError(leftPaneWidthInvalid);
+        return;
+      }
+      parsedLeftPaneWidth = numericWidth;
+    }
+    setLeftPaneWidthError(null);
     setIntakeInputError(null);
     setTemplateError(null);
     setBandError(null);
@@ -318,6 +371,8 @@ function TimetableSettingsForm({
       startStatusId: startStatus,
       completeStatusId: completeStatus,
       targetStatusIds,
+      snapMinutes,
+      ...(parsedLeftPaneWidth !== undefined ? { leftPaneWidth: parsedLeftPaneWidth } : {}),
       heavyInterruptTemplates: toPersistedTemplates(templates),
       ...(nextFixedBands !== undefined ? { fixedBands: nextFixedBands } : {}),
     });
@@ -362,7 +417,6 @@ function TimetableSettingsForm({
 
         <form className="rk-timetable-settings-section" onSubmit={handleSubmit}>
           <div className="rk-timetable-settings-section-head">
-            <span className="rk-timetable-settings-phase-badge">Phase 1</span>
             <span className="rk-timetable-settings-section-title">{basicSectionLabel}</span>
           </div>
 
@@ -498,12 +552,65 @@ function TimetableSettingsForm({
               </div>
               <span className="rk-timetable-settings-hint">{targetStatusesHint}</span>
             </div>
+
+            <label className="rk-timetable-settings-label" htmlFor={leftPaneWidthId}>{leftPaneWidthLabel}</label>
+            <div className="rk-timetable-settings-control">
+              <div className="rk-timetable-settings-inline">
+                <input
+                  id={leftPaneWidthId}
+                  type="text"
+                  inputMode="numeric"
+                  className="rk-timetable-settings-input"
+                  value={leftPaneWidthInput}
+                  placeholder={defaultLeftPaneWidthPlaceholder}
+                  onChange={(event) => {
+                    setLeftPaneWidthInput(event.target.value);
+                    setLeftPaneWidthError(null);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="rk-timetable-settings-verify-btn"
+                  onClick={() => {
+                    setLeftPaneWidthInput('');
+                    setLeftPaneWidthError(null);
+                  }}
+                >
+                  {leftPaneWidthResetLabel}
+                </button>
+              </div>
+              <span className="rk-timetable-settings-hint">{leftPaneWidthHint}</span>
+              {leftPaneWidthError ? (
+                <span className="rk-timetable-settings-feedback is-error" role="alert">
+                  {leftPaneWidthError}
+                </span>
+              ) : null}
+            </div>
+
+            <label className="rk-timetable-settings-label" htmlFor={snapMinutesId}>{snapMinutesLabel}</label>
+            <div className="rk-timetable-settings-control">
+              <select
+                id={snapMinutesId}
+                className="rk-timetable-settings-select"
+                value={String(snapMinutes)}
+                onChange={(event) => {
+                  const parsed = Number(event.target.value);
+                  setSnapMinutes(resolveSnapMinutes(parsed));
+                }}
+              >
+                {TIMELINE_SNAP_OPTIONS.map((option) => (
+                  <option key={option} value={String(option)}>
+                    {minuteUnitTemplate.replace('%{minutes}', String(option))}
+                  </option>
+                ))}
+              </select>
+              <span className="rk-timetable-settings-hint">{snapMinutesHint}</span>
+            </div>
           </div>
 
           <div className="rk-settings-section-divider" />
 
           <div className="rk-timetable-settings-section-head">
-            <span className="rk-timetable-settings-phase-badge">Phase 2</span>
             <span className="rk-timetable-settings-section-title">
               {labels.timetable_heavy_phase2_section ?? 'Extended settings'}
             </span>

@@ -129,12 +129,10 @@ function Harness() {
         dailyState={dailyHook.state}
         onBack={() => {}}
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenHelp={() => {}}
         onPlaceOrMoveSlot={dailyHook.placeOrMove}
         onResizeSlot={dailyHook.resize}
         onRemoveSlot={dailyHook.remove}
         onClearUnclosed={dailyHook.clearUnclosed}
-        onAddExtraIssue={dailyHook.addExtraIssue}
       />
       <TimetableSettingsModal
         open={settingsOpen}
@@ -289,12 +287,10 @@ describe('TimetableFixedBands', () => {
         }}
         onBack={() => {}}
         onOpenSettings={() => {}}
-        onOpenHelp={() => {}}
         onPlaceOrMoveSlot={() => {}}
         onResizeSlot={() => {}}
         onRemoveSlot={() => {}}
         onClearUnclosed={() => {}}
-        onAddExtraIssue={() => {}}
       />,
     );
 

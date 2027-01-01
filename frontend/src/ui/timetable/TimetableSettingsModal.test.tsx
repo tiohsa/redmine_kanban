@@ -135,7 +135,8 @@ describe('TimetableSettingsModal', () => {
       );
     });
     expect(await screen.findByRole('option', { name: '開発' })).toBeTruthy();
-    expect(screen.getByText('Phase 2')).toBeTruthy();
+    expect(screen.queryByText('Phase 1')).toBeNull();
+    expect(screen.queryByText('Phase 2')).toBeNull();
   });
 
   it('verifies a valid intake issue', async () => {
@@ -277,6 +278,56 @@ describe('TimetableSettingsModal', () => {
 
     fireEvent.mouseDown(screen.getByTestId('timetable-settings-backdrop'));
     expect(onClose).toHaveBeenCalledTimes(3);
+    remount.unmount();
+  });
+
+  it('validates, saves, and resets left pane width', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const widthInput = screen.getByLabelText('Left pane width (px)') as HTMLInputElement;
+    fireEvent.change(widthInput, { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(screen.getByRole('alert').textContent).toContain('240');
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.change(widthInput, { target: { value: '560' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.leftPaneWidth).toBe(560);
+    view.unmount();
+
+    const remount = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+    expect((screen.getByLabelText('Left pane width (px)') as HTMLInputElement).value).toBe('560');
+    const resetBtn = screen.getByRole('button', { name: 'Reset to default' });
+    expect(resetBtn.classList.contains('rk-timetable-settings-verify-btn')).toBe(true);
+    expect(resetBtn.classList.contains('rk-btn')).toBe(false);
+    fireEvent.click(resetBtn);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const resetSaved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(resetSaved.leftPaneWidth).toBeUndefined();
+    remount.unmount();
+  });
+
+  it('configures and persists snapMinutes step setting', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const snapSelect = screen.getByLabelText('Snap step') as HTMLSelectElement;
+    expect(snapSelect.value).toBe('15');
+    fireEvent.change(snapSelect, { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.snapMinutes).toBe(5);
+    view.unmount();
+
+    const remount = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+    expect((screen.getByLabelText('Snap step') as HTMLSelectElement).value).toBe('5');
     remount.unmount();
   });
 });

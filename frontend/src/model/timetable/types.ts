@@ -1,6 +1,7 @@
 export const TIMETABLE_SCHEMA_VERSION = 1 as const;
 
 export type TimetableTimerMode = 'idle' | 'focus' | 'light_interruption' | 'heavy_interruption';
+export type TimetableSnapMinutes = 1 | 5 | 10 | 15;
 
 export type TimetableSlot = {
   issueId: number;
@@ -41,6 +42,8 @@ export type TimetableSettings = {
   startStatusId: number | null;
   completeStatusId: number | null;
   targetStatusIds: number[];
+  leftPaneWidth?: number;
+  snapMinutes?: TimetableSnapMinutes;
   heavyInterruptTemplates?: HeavyInterruptTemplate[];
   fixedBands?: FixedBand[];
 };

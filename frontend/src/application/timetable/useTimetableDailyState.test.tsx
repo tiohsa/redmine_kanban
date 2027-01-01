@@ -149,4 +149,55 @@ describe('useTimetableDailyState', () => {
     expect(result.current.state.slots).toEqual({});
     expect(setItemSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('requests browser notification permission on placeOrMove only when permission is default', () => {
+    const originalNotification = globalThis.Notification;
+    const requestPermission = vi.fn(() => Promise.reject(new Error('denied')));
+    let permission: NotificationPermission = 'default';
+
+    Object.defineProperty(globalThis, 'Notification', {
+      configurable: true,
+      writable: true,
+      value: {
+        get permission() {
+          return permission;
+        },
+        requestPermission,
+      },
+    });
+
+    try {
+      const { result } = renderHook(() => useTimetableDailyState({
+        dataUrl: DATA_URL,
+        userId: 7,
+        today: TODAY,
+      }));
+      act(() => {
+        result.current.placeOrMove(10, 600, 30);
+      });
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+
+      permission = 'granted';
+      act(() => {
+        result.current.placeOrMove(10, 630, 30);
+      });
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+
+      permission = 'denied';
+      act(() => {
+        result.current.placeOrMove(10, 660, 30);
+      });
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalNotification === undefined) {
+        delete (globalThis as { Notification?: typeof Notification }).Notification;
+      } else {
+        Object.defineProperty(globalThis, 'Notification', {
+          configurable: true,
+          writable: true,
+          value: originalNotification,
+        });
+      }
+    }
+  });
 });

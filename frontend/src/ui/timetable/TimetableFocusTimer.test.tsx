@@ -184,12 +184,10 @@ function Harness({
       recordingPopover={timer.recordingPopover}
       onBack={() => {}}
       onOpenSettings={onOpenSettings}
-      onOpenHelp={() => {}}
       onPlaceOrMoveSlot={daily.placeOrMove}
       onResizeSlot={daily.resize}
       onRemoveSlot={daily.remove}
       onClearUnclosed={daily.clearUnclosed}
-      onAddExtraIssue={daily.addExtraIssue}
       onClearFeedback={timer.clearFeedback}
       onStartFocus={timer.startFocus}
       onStopTimer={timer.stopTimer}
@@ -217,15 +215,42 @@ describe('TimetableFocusTimer integration', () => {
     mockedPostJson.mockResolvedValue({ ok: true, time_entry: { id: 1 } });
   });
 
+  function seedSlots(slots: Record<string, { issueId: number; startMinutes: number; durationMinutes: number }>) {
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 50,
+      slots,
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+  }
+
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
   });
 
-  it('starts focus timer, switches exclusively accumulating unrecordedSeconds, and restores on remount', async () => {
+  it('disables focus timer start on left-pane cards and ignores unplaced startFocus calls', () => {
+    const onTransitionStatus = vi.fn(async () => true);
+    render(<Harness onTransitionStatus={onTransitionStatus} />);
+
+    expect(within(screen.getByTestId('timetable-left-card-10')).queryByRole('button', { name: /集中タイマー開始/ })).toBeNull();
+    expect(within(screen.getByTestId('timetable-left-card-20')).queryByRole('button', { name: /集中タイマー開始/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: '集中タイマー開始 slot #10' })).toBeNull();
+    expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
+    expect(onTransitionStatus).not.toHaveBeenCalled();
+  });
+
+  it('starts focus timer from placed timeline slots, switches exclusively accumulating unrecordedSeconds, and restores on remount', async () => {
+    seedSlots({
+      '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+      '20': { issueId: 20, startMinutes: 660, durationMinutes: 30 },
+    });
     const view = render(<Harness />);
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    expect(within(screen.getByTestId('timetable-left-card-10')).queryByRole('button', { name: /集中タイマー開始/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus');
 
     await act(async () => {
@@ -233,7 +258,7 @@ describe('TimetableFocusTimer integration', () => {
     });
     expect(screen.getByTestId('timetable-timer-bar').textContent).toContain('02:05');
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #20' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #20' }));
     const saved = JSON.parse(localStorage.getItem(DAILY_KEY)!);
     expect(saved.dailyLogs['10'].unrecordedSeconds).toBe(125);
     expect(saved.timer.issueId).toBe(20);
@@ -249,10 +274,11 @@ describe('TimetableFocusTimer integration', () => {
   });
 
   it('keeps timer running with warning when best-effort start status transition fails', async () => {
+    seedSlots({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
     const onTransitionStatus = vi.fn(async () => false);
     render(<Harness onTransitionStatus={onTransitionStatus} />);
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('開始時ステータスの更新に失敗しました。');
     expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus');
@@ -287,8 +313,9 @@ describe('TimetableFocusTimer integration', () => {
     expect(onRequireSettings).toHaveBeenCalledTimes(1);
     view.unmount();
 
+    seedSlots({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
     render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
     expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('light_interruption');
     expect(screen.getByTestId('timetable-timer-bar').textContent).toContain('#10 に戻る');
@@ -310,10 +337,11 @@ describe('TimetableFocusTimer integration', () => {
   });
 
   it('keeps time recorded with warning when complete status transition fails', async () => {
+    seedSlots({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
     const onTransitionStatus = vi.fn(async (_issueId: number, statusId: number) => statusId !== 3);
     render(<Harness onTransitionStatus={onTransitionStatus} />);
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     await act(async () => {
       vi.advanceTimersByTime(60_000);
     });
@@ -331,7 +359,7 @@ describe('TimetableFocusTimer integration', () => {
       version: 1,
       date: TODAY,
       updatedAt: 100,
-      slots: {},
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
       dailyLogs: {
         '10': { unrecordedSeconds: 600, recordedSeconds: 0, extensionCount: 0 },
         '20': { unrecordedSeconds: 300, recordedSeconds: 0, extensionCount: 0 },
@@ -340,9 +368,9 @@ describe('TimetableFocusTimer integration', () => {
     }));
 
     const view = render(<Harness workTimerActive />);
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     expect(screen.getByRole('alert').textContent).toContain('既存の作業タイマーが実行中です。');
-    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+    expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '実績を一括記録 (2)' }));
     expect(screen.getByText('一括記録: #10')).toBeTruthy();
@@ -366,6 +394,7 @@ describe('TimetableFocusTimer integration', () => {
       field_errors: { activity_id: ['No default activity configured'] },
     }));
 
+    seedSlots({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
     const view = render(
       <Harness
         settings={{ ...BASE_SETTINGS, defaultActivityId: null }}
@@ -373,7 +402,7 @@ describe('TimetableFocusTimer integration', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     await act(async () => {
       vi.advanceTimersByTime(60_000);
     });
@@ -411,8 +440,9 @@ describe('TimetableFocusTimer integration', () => {
       field_errors: { hours: ['must be positive'] },
     }));
 
+    seedSlots({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
     render(<Harness onOpenSettings={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '完了' }));
     fireEvent.click(screen.getByRole('button', { name: '記録して完了' }));
 
@@ -421,8 +451,9 @@ describe('TimetableFocusTimer integration', () => {
   });
 
   it('selects actual 2m chip for a 90s interruption, keeps -5 clamped at 5m, and submits 0.03 hours', async () => {
+    seedSlots({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
     render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
     await act(async () => {
       vi.advanceTimersByTime(90_000);
@@ -447,8 +478,9 @@ describe('TimetableFocusTimer integration', () => {
   });
 
   it('shows Record & stop without return/duplicate button when stopping light interruption and transitions to idle', async () => {
+    seedSlots({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
     render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
     const bar = screen.getByTestId('timetable-timer-bar');
     fireEvent.click(within(bar).getByRole('button', { name: '停止' }));
@@ -464,10 +496,10 @@ describe('TimetableFocusTimer integration', () => {
         expect.objectContaining({ issue_id: 9000, spent_on: TODAY }),
       );
     });
-    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+    expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
     expect(JSON.parse(localStorage.getItem(DAILY_KEY)!).dailyLogs['9000'].unrecordedSeconds).toBe(0);
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
     fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '停止' }));
     fireEvent.keyDown(screen.getByLabelText('メモ（任意）'), { key: 'Enter' });
@@ -475,7 +507,7 @@ describe('TimetableFocusTimer integration', () => {
     await waitFor(() => {
       expect(mockedPostJson).toHaveBeenCalledTimes(2);
     });
-    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+    expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
   });
 
   it('transitions to idle after retrying a failed light_interruption_stop submission', async () => {
@@ -483,8 +515,9 @@ describe('TimetableFocusTimer integration', () => {
       .mockRejectedValueOnce(new HttpError(500, { ok: false, message: 'Server error' }))
       .mockResolvedValueOnce({ ok: true, time_entry: { id: 7 } });
 
+    seedSlots({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
     render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
     fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '停止' }));
     fireEvent.change(screen.getByLabelText('メモ（任意）'), { target: { value: '保持メモ' } });
@@ -496,8 +529,49 @@ describe('TimetableFocusTimer integration', () => {
 
     fireEvent.click(retryButton);
     await waitFor(() => {
-      expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+      expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
     });
     expect(JSON.parse(localStorage.getItem(DAILY_KEY)!).dailyLogs['9000'].unrecordedSeconds).toBe(0);
+  });
+
+  it('requests browser notification permission on focus timer start only when permission is default', () => {
+    const originalNotification = globalThis.Notification;
+    const requestPermission = vi.fn(() => Promise.resolve('granted' as NotificationPermission));
+    let permission: NotificationPermission = 'default';
+    Object.defineProperty(globalThis, 'Notification', {
+      configurable: true,
+      writable: true,
+      value: {
+        get permission() {
+          return permission;
+        },
+        requestPermission,
+      },
+    });
+
+    try {
+      seedSlots({
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+        '20': { issueId: 20, startMinutes: 660, durationMinutes: 30 },
+      });
+      render(<Harness />);
+
+      fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+
+      permission = 'denied';
+      fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #20' }));
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalNotification === undefined) {
+        delete (globalThis as { Notification?: typeof Notification }).Notification;
+      } else {
+        Object.defineProperty(globalThis, 'Notification', {
+          configurable: true,
+          writable: true,
+          value: originalNotification,
+        });
+      }
+    }
   });
 });

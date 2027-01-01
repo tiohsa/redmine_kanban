@@ -114,7 +114,7 @@ test('execution view switches cleanly from toolbar, places and removes timeline 
   expect(isLeftOfDisplay).toBe(true);
 
   await execButton.click();
-  await expect(page.getByTestId('timetable-timer-bar')).toBeVisible();
+  await expect(page.getByTestId('timetable-timer-bar')).toHaveCount(0);
   await expect(page.locator('.rk-canvas-board')).toBeHidden();
 
   const canvas = page.getByTestId('timetable-canvas');
@@ -322,7 +322,7 @@ test('rollover modal discards previous-day data and timer state syncs across tab
     await pageB.goto(boardUrl);
     await expect(pageB.locator('.rk-canvas-board')).toBeVisible();
     await pageB.getByRole('button', { name: labels.timetable_exec_open }).click();
-    await expect(pageB.getByTestId('timetable-timer-bar')).toHaveAttribute('data-mode', 'idle');
+    await expect(pageB.getByTestId('timetable-timer-bar')).toHaveCount(0);
 
     await page.getByRole('button', { name: `${labels.timetable_timer_start} #${targetIssue.id}` }).press('Enter');
     await expect(page.getByTestId('timetable-timer-bar')).toHaveAttribute('data-mode', 'focus');

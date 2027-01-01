@@ -3,10 +3,11 @@ import { useCanvasLifecycle } from '../../application/runtime/useCanvasLifecycle
 import type { BoardData, BoardIssueEntity, Issue, Subtask } from '../../model/board/types';
 import { buildTrackerCatalog } from '../../model/issue/issue';
 import {
+  DEFAULT_TIMELINE_SNAP_MINUTES,
   TIMELINE_END_MINUTES,
-  TIMELINE_SNAP_MINUTES,
   TIMELINE_START_MINUTES,
 } from '../../model/timetable/defaults';
+import { resolveSnapMinutes } from '../../model/timetable/domain';
 import {
   computeTimelineSlotLayout,
   formatMinutesAsTime,
@@ -14,36 +15,51 @@ import {
 } from '../../model/timetable/layout';
 import type { FixedBand, TimetableDailyState } from '../../model/timetable/types';
 import type { CardDisplayMode, KanbanColorTheme } from '../useKanbanPreferences';
-import { measureTimetableCardHeight } from '../board/BoardLayout';
 import { roundedRect } from '../board/canvasGeometry';
+import {
+  canDeleteIssue,
+  canEditIssue,
+  subtaskPermissions,
+} from '../board/canvasInteraction';
 import {
   createSubjectLineMeasurer,
   drawTimetableCard,
   drawTimetableSlotCard,
   readTheme,
+  resolveTimetableVisualPalette,
   type TimetableCardTimerMode,
 } from '../board/CanvasDrawing';
+import { createRectMap } from '../board/HitTestIndex';
 import { getMetrics } from '../board/metrics';
+import { findSubtaskInTree } from '../subtasksTree';
 import {
   computeTimetableCanvasGeometry,
   hitTestTimetableCanvas,
   HOUR_RAIL_WIDTH,
+  LEFT_CARD_PADDING,
+  LEFT_COLUMN_GAP,
+  LEFT_PANE_HEADER_HEIGHT,
   LEFT_PANE_WIDTH,
   minutesToTimelineY,
   PIXELS_PER_MINUTE,
   TIMELINE_MINUTES_SPAN,
   type TimetableCanvasGeometry,
   type TimetableHitSnapshot,
+  type TimetableLeftColumnInput,
 } from './timetableCanvasLayout';
 import {
   advanceTimetablePointer,
   cancelTimetablePointer,
   createTimetablePointerState,
   finishTimetablePointer,
+  getTimetableCursor,
   startTimetableCardPress,
+  startTimetablePaneResize,
   startTimetableResize,
+  type TimetableCursor,
   type TimetablePointerState,
 } from './timetableDragInteraction';
+import { resolveLeftPaneWidth } from '../../model/timetable/domain';
 
 const FALLBACK_CANVAS_WIDTH = 960;
 const FALLBACK_CANVAS_HEIGHT = 640;
@@ -52,23 +68,47 @@ const HOUR_TICKS = Array.from(
   { length: Math.floor(TIMELINE_MINUTES_SPAN / 60) + 1 },
   (_, index) => TIMELINE_START_MINUTES + index * 60,
 );
+const HALF_HOUR_TICKS = Array.from(
+  { length: Math.floor(TIMELINE_MINUTES_SPAN / 60) },
+  (_, index) => TIMELINE_START_MINUTES + index * 60 + 30,
+);
 
 type Props = {
   data: BoardData;
   leftIssues: BoardIssueEntity[];
+  leftColumns?: Array<{
+    statusId: number;
+    title: string;
+    totalCount: number;
+    issues: BoardIssueEntity[];
+  }>;
+  leftPaneWidth?: number;
+  leftPaneHeader?: React.ReactNode;
+  leftPaneHeaderAriaLabel?: string;
   dailyState: TimetableDailyState;
   fixedBands: FixedBand[];
   closedIssueIds: ReadonlySet<number>;
   expandedIssueIds: ReadonlySet<number>;
+  busyIssueIds?: ReadonlySet<number>;
   labels: Record<string, string>;
   fontSize?: number;
   cardDisplayMode?: CardDisplayMode;
   colorTheme?: KanbanColorTheme;
+  snapMinutes?: number;
   onToggleSubtasks: (issueId: number) => void;
   onPlaceOrMoveSlot: (issueId: number, startMinutes: number, durationMinutes?: number) => void;
   onResizeSlot: (issueId: number, nextDurationMinutes: number) => void;
   onRemoveSlot: (issueId: number) => void;
   onStartFocus?: (issueId: number) => void;
+  onPreviewLeftPaneWidth?: (width: number | null) => void;
+  onChangeLeftPaneWidth?: (width: number) => void;
+  onView?: (issueId: number) => void;
+  onEdit?: (issueId: number) => void;
+  onDelete?: (issueId: number) => void;
+  onPriorityClick?: (issueId: number, currentPriorityId: number, x: number, y: number, source?: HTMLElement) => void;
+  onDateClick?: (issueId: number, currentDate: string | null, x: number, y: number, source?: HTMLElement) => void;
+  onProgressClick?: (issueId: number, currentDoneRatio: number, x: number, y: number, source?: HTMLElement) => void;
+  onSubtaskToggle?: (subtaskId: number, currentClosed: boolean) => void;
 };
 
 function toCardIssue(entity: BoardIssueEntity, children: BoardIssueEntity[], closedIds: ReadonlySet<number>): Issue {
@@ -85,8 +125,33 @@ function toCardIssue(entity: BoardIssueEntity, children: BoardIssueEntity[], clo
     priority_id: child.priority_id,
     priority_name: child.priority_name,
     done_ratio: child.done_ratio,
+    permissions: child.permissions,
   }));
   return { ...entity, subtasks };
+}
+
+type TimetableHoverState = {
+  cardIssueId: number | null;
+  subtaskKey: string | null;
+  subjectHover: { kind: 'card_subject' | 'subtask_subject'; id: string } | null;
+  slotSubjectIssueId: number | null;
+};
+
+const EMPTY_HOVER_STATE: TimetableHoverState = {
+  cardIssueId: null,
+  subtaskKey: null,
+  subjectHover: null,
+  slotSubjectIssueId: null,
+};
+
+function sameHoverState(a: TimetableHoverState, b: TimetableHoverState): boolean {
+  return (
+    a.cardIssueId === b.cardIssueId
+    && a.subtaskKey === b.subtaskKey
+    && a.slotSubjectIssueId === b.slotSubjectIssueId
+    && a.subjectHover?.kind === b.subjectHover?.kind
+    && a.subjectHover?.id === b.subjectHover?.id
+  );
 }
 
 function activeTimerModeFor(dailyState: TimetableDailyState, issueId: number): TimetableCardTimerMode | null {
@@ -125,27 +190,64 @@ function readCanvasSize(host: HTMLDivElement | null, canvas: HTMLCanvasElement |
 export function TimetableCanvasBoard({
   data,
   leftIssues,
+  leftColumns,
+  leftPaneWidth,
+  leftPaneHeader,
+  leftPaneHeaderAriaLabel,
   dailyState,
   fixedBands,
   closedIssueIds,
   expandedIssueIds,
+  busyIssueIds,
   labels,
   fontSize = 13,
   cardDisplayMode = 'standard',
   colorTheme = 'light',
+  snapMinutes = DEFAULT_TIMELINE_SNAP_MINUTES,
   onToggleSubtasks,
   onPlaceOrMoveSlot,
   onResizeSlot,
   onRemoveSlot,
   onStartFocus,
+  onPreviewLeftPaneWidth,
+  onChangeLeftPaneWidth,
+  onView,
+  onEdit,
+  onDelete,
+  onPriorityClick,
+  onDateClick,
+  onProgressClick,
+  onSubtaskToggle,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scrollRef = useRef({ left: 0, right: 0 });
   const pointerRef = useRef<TimetablePointerState>(createTimetablePointerState());
   const hitSnapshotRef = useRef<TimetableHitSnapshot>({ leftCards: [], slots: [] });
+  const hoverRef = useRef<TimetableHoverState>(EMPTY_HOVER_STATE);
   const geometryRef = useRef<TimetableCanvasGeometry | null>(null);
-  const [cursor, setCursor] = useState('default');
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const cursorRef = useRef<TimetableCursor>('default');
+  const [cursor, setCursor] = useState<TimetableCursor>('default');
+  const [measuredCanvasWidth, setMeasuredCanvasWidth] = useState<number | undefined>(undefined);
+  const leftTopInset = leftPaneHeader ? LEFT_PANE_HEADER_HEIGHT : 0;
+
+  const applyCursor = useCallback((next: TimetableCursor) => {
+    if (canvasRef.current) {
+      canvasRef.current.style.cursor = next;
+    }
+    if (cursorRef.current !== next) {
+      cursorRef.current = next;
+      setCursor(next);
+    }
+  }, []);
+
+  const syncMeasuredCanvasWidth = useCallback(() => {
+    const rect = hostRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const rounded = Math.round(rect.width);
+    setMeasuredCanvasWidth((prev) => (prev === rounded ? prev : rounded));
+  }, []);
 
   const entityById = useMemo(() => {
     const map = new Map<number, BoardIssueEntity>();
@@ -163,21 +265,51 @@ export function TimetableCanvasBoard({
     return map;
   }, [data.lists.trackers]);
 
+  const priorityIndexById = useMemo(() => {
+    const map = new Map<number, number>();
+    (data.lists.priorities ?? []).forEach((priority, index) => {
+      map.set(priority.id, index);
+    });
+    return map;
+  }, [data.lists.priorities]);
+
   const trackerCatalog = useMemo(() => buildTrackerCatalog(data.lists.trackers ?? []), [data.lists.trackers]);
   const metrics = useMemo(() => getMetrics(fontSize), [fontSize]);
 
-  const leftCardIssues = useMemo(() => leftIssues.map((entity) => {
+  const toCardIssueFromEntity = useCallback((entity: BoardIssueEntity): Issue => {
     const childIds = data.tree?.children_by_parent_id?.[String(entity.id)] ?? [];
     const children = childIds
       .map((childId) => entityById.get(childId))
       .filter((child): child is BoardIssueEntity => Boolean(child));
     return toCardIssue(entity, children, closedIssueIds);
-  }), [closedIssueIds, data.tree?.children_by_parent_id, entityById, leftIssues]);
+  }, [closedIssueIds, data.tree?.children_by_parent_id, entityById]);
+
+  const leftCardIssues = useMemo(
+    () => leftIssues.map(toCardIssueFromEntity),
+    [leftIssues, toCardIssueFromEntity],
+  );
+
+  const leftColumnInputs = useMemo<TimetableLeftColumnInput[] | undefined>(() => {
+    if (!leftColumns || leftColumns.length === 0) return undefined;
+    return leftColumns.map((col) => ({
+      statusId: col.statusId,
+      title: col.title,
+      totalCount: col.totalCount,
+      issues: col.issues.map(toCardIssueFromEntity),
+    }));
+  }, [leftColumns, toCardIssueFromEntity]);
 
   const cardIssueById = useMemo(() => {
     const map = new Map<number, Issue>();
     for (const issue of leftCardIssues) {
       map.set(issue.id, issue);
+    }
+    if (leftColumnInputs) {
+      for (const col of leftColumnInputs) {
+        for (const issue of col.issues) {
+          if (!map.has(issue.id)) map.set(issue.id, issue);
+        }
+      }
     }
     for (const entity of data.entities ?? []) {
       if (!map.has(entity.id)) {
@@ -185,7 +317,7 @@ export function TimetableCanvasBoard({
       }
     }
     return map;
-  }, [closedIssueIds, data.entities, leftCardIssues]);
+  }, [closedIssueIds, data.entities, leftCardIssues, leftColumnInputs]);
 
   const unrecordedIssueSet = useMemo(() => {
     const set = new Set<number>();
@@ -216,6 +348,7 @@ export function TimetableCanvasBoard({
     }
 
     const theme = readTheme(hostRef.current, colorTheme);
+    const palette = resolveTimetableVisualPalette(theme, colorTheme);
     const pointerState = pointerRef.current;
     const effectiveSlots = pointerState.phase === 'resizing' && dailyState.slots[String(pointerState.issueId)]
       ? {
@@ -229,10 +362,17 @@ export function TimetableCanvasBoard({
 
     const measureSubjectLines = createSubjectLineMeasurer(ctx);
 
+    const effectiveLeftPaneWidth = pointerState.phase === 'resizing_pane'
+      ? pointerState.previewWidth
+      : leftPaneWidth;
+
     const geometry = computeTimetableCanvasGeometry({
       canvasWidth: currentSize.width,
       canvasHeight: currentSize.height,
       leftIssues: leftCardIssues,
+      leftColumns: leftColumnInputs,
+      leftPaneWidth: effectiveLeftPaneWidth,
+      leftTopInset,
       slots: effectiveSlots,
       expandedIssueIds,
       unrecordedIssueIds: unrecordedIssueSet,
@@ -256,14 +396,102 @@ export function TimetableCanvasBoard({
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(geometry.leftPaneRect.x, geometry.leftPaneRect.y, geometry.leftPaneRect.width, geometry.leftPaneRect.height);
+    ctx.rect(
+      geometry.leftPaneRect.x,
+      leftTopInset,
+      geometry.leftPaneRect.width,
+      Math.max(0, geometry.leftPaneRect.height - leftTopInset),
+    );
     ctx.clip();
     ctx.fillStyle = theme.surface;
-    ctx.fillRect(geometry.leftPaneRect.x, geometry.leftPaneRect.y, geometry.leftPaneRect.width, geometry.leftPaneRect.height);
+    ctx.fillRect(
+      geometry.leftPaneRect.x,
+      leftTopInset,
+      geometry.leftPaneRect.width,
+      Math.max(0, geometry.leftPaneRect.height - leftTopInset),
+    );
     ctx.translate(0, -scrollRef.current.left);
 
     const leftCardHits: TimetableHitSnapshot['leftCards'] = [];
-    if (geometry.leftCards.length === 0) {
+    const leftRectMap = createRectMap();
+    const hover = hoverRef.current;
+    const showMultiColumns = geometry.leftColumns.length >= 2;
+    if (showMultiColumns) {
+      for (let colIndex = 0; colIndex < geometry.leftColumns.length; colIndex += 1) {
+        const col = geometry.leftColumns[colIndex];
+        if (colIndex > 0) {
+          const splitX = col.rect.x - LEFT_COLUMN_GAP / 2;
+          ctx.strokeStyle = theme.border;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(Math.round(splitX) + 0.5, leftTopInset);
+          ctx.lineTo(Math.round(splitX) + 0.5, Math.max(currentSize.height, geometry.leftContentHeight));
+          ctx.stroke();
+        }
+        if (col.headerRect) {
+          ctx.save();
+          ctx.fillStyle = theme.columnBgs[colIndex % theme.columnBgs.length] ?? theme.badgeBg;
+          roundedRect(ctx, col.headerRect.x, col.headerRect.y, col.headerRect.width, col.headerRect.height, 6);
+          ctx.fill();
+          ctx.font = `700 12px ${FONT_FAMILY}`;
+          ctx.fillStyle = theme.textPrimary;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(
+            `${col.title} (${col.totalCount})`,
+            col.headerRect.x + 8,
+            col.headerRect.y + col.headerRect.height / 2 + 0.5,
+            Math.max(0, col.headerRect.width - 16),
+          );
+          ctx.restore();
+        }
+        if (col.cards.length === 0) {
+          ctx.font = `400 12px ${FONT_FAMILY}`;
+          ctx.fillStyle = theme.textSecondary;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(
+            labels.timetable_exec_left_empty ?? 'No issues in the selected target columns.',
+            col.rect.x + col.rect.width / 2,
+            (col.headerRect ? col.headerRect.y + col.headerRect.height : leftTopInset + LEFT_CARD_PADDING) + 28,
+            Math.max(0, col.rect.width - 12),
+          );
+        } else {
+          for (const item of col.cards) {
+            const unrecordedSeconds = dailyState.dailyLogs[String(item.issue.id)]?.unrecordedSeconds ?? 0;
+            const hits = drawTimetableCard(
+              ctx,
+              item.rect,
+              item.issue,
+              data,
+              trackerCatalog,
+              theme,
+              metrics,
+              fontSize,
+              cardDisplayMode,
+              {
+                placed: Boolean(dailyState.slots[String(item.issue.id)]),
+                activeTimerMode: activeTimerModeFor(dailyState, item.issue.id),
+                unrecordedLabel: unrecordedSeconds > 0 ? formatUnrecordedLabel(unrecordedSeconds, labels) : null,
+                showPlayButton: false,
+                subtasksExpanded: expandedIssueIds.has(item.issue.id),
+                labels,
+                rectMap: leftRectMap,
+                hover: hover.subjectHover,
+                hoveredCardIssueId: hover.cardIssueId,
+                hoveredSubtaskKey: hover.subtaskKey,
+              },
+            );
+            leftCardHits.push({
+              issueId: item.issue.id,
+              body: item.rect,
+              playButton: null,
+              subtaskToggle: hits.subtaskToggle,
+            });
+          }
+        }
+      }
+    } else if (geometry.leftCards.length === 0) {
       ctx.font = `400 12px ${FONT_FAMILY}`;
       ctx.fillStyle = theme.textSecondary;
       ctx.textAlign = 'center';
@@ -271,7 +499,7 @@ export function TimetableCanvasBoard({
       ctx.fillText(
         labels.timetable_exec_left_empty ?? 'No issues in the selected target columns.',
         geometry.leftPaneRect.width / 2,
-        48,
+        leftTopInset + 48,
       );
     } else {
       for (const item of geometry.leftCards) {
@@ -290,23 +518,43 @@ export function TimetableCanvasBoard({
             placed: Boolean(dailyState.slots[String(item.issue.id)]),
             activeTimerMode: activeTimerModeFor(dailyState, item.issue.id),
             unrecordedLabel: unrecordedSeconds > 0 ? formatUnrecordedLabel(unrecordedSeconds, labels) : null,
-            showPlayButton: Boolean(onStartFocus),
+            showPlayButton: false,
             subtasksExpanded: expandedIssueIds.has(item.issue.id),
             labels,
+            rectMap: leftRectMap,
+            hover: hover.subjectHover,
+            hoveredCardIssueId: hover.cardIssueId,
+            hoveredSubtaskKey: hover.subtaskKey,
           },
         );
         leftCardHits.push({
           issueId: item.issue.id,
           body: item.rect,
-          playButton: hits.playButton,
+          playButton: null,
           subtaskToggle: hits.subtaskToggle,
         });
       }
     }
     ctx.restore();
 
-    ctx.strokeStyle = theme.border;
-    ctx.lineWidth = 1;
+    if (pointerState.phase === 'dragging' && pointerState.previewRemoveOnLeftPane) {
+      const { x: leftX, width: leftW, height: leftH } = geometry.leftPaneRect;
+      ctx.save();
+      ctx.fillStyle = theme.danger;
+      ctx.globalAlpha = 0.1;
+      roundedRect(ctx, leftX + 4, leftTopInset + 4, Math.max(0, leftW - 8), Math.max(0, leftH - leftTopInset - 8), 8);
+      ctx.fill();
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = theme.danger;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]);
+      roundedRect(ctx, leftX + 4, leftTopInset + 4, Math.max(0, leftW - 8), Math.max(0, leftH - leftTopInset - 8), 8);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = pointerState.phase === 'resizing_pane' ? theme.primary : theme.border;
+    ctx.lineWidth = pointerState.phase === 'resizing_pane' ? 2 : 1;
     ctx.beginPath();
     ctx.moveTo(geometry.leftPaneRect.width - 0.5, 0);
     ctx.lineTo(geometry.leftPaneRect.width - 0.5, currentSize.height);
@@ -316,13 +564,26 @@ export function TimetableCanvasBoard({
     ctx.beginPath();
     ctx.rect(geometry.rightPaneRect.x, geometry.rightPaneRect.y, geometry.rightPaneRect.width, geometry.rightPaneRect.height);
     ctx.clip();
-    ctx.fillStyle = theme.bgMain;
+    ctx.fillStyle = palette.timelineBg;
     ctx.fillRect(geometry.rightPaneRect.x, geometry.rightPaneRect.y, geometry.rightPaneRect.width, geometry.rightPaneRect.height);
     ctx.translate(0, -scrollRef.current.right);
 
     const railX = geometry.rightPaneRect.x;
     const dropX = geometry.dropzoneRect.x;
     const dropW = geometry.dropzoneRect.width;
+
+    for (const minutes of HALF_HOUR_TICKS) {
+      const y = Math.round(minutesToTimelineY(minutes)) + 0.5;
+      ctx.save();
+      ctx.strokeStyle = palette.halfHourLine;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(dropX, y);
+      ctx.lineTo(dropX + dropW, y);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     for (const minutes of HOUR_TICKS) {
       const y = minutesToTimelineY(minutes);
@@ -332,7 +593,7 @@ export function TimetableCanvasBoard({
       ctx.textBaseline = 'middle';
       ctx.fillText(formatMinutesAsTime(minutes), railX + HOUR_RAIL_WIDTH - 8, y);
 
-      ctx.strokeStyle = theme.border;
+      ctx.strokeStyle = palette.hourLine;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(dropX, Math.round(y) + 0.5);
@@ -344,12 +605,20 @@ export function TimetableCanvasBoard({
       const y = minutesToTimelineY(band.startMinutes);
       const height = Math.max(0, (band.endMinutes - band.startMinutes) * PIXELS_PER_MINUTE);
       ctx.save();
-      ctx.fillStyle = band.tone === 'break' ? theme.warnBg : theme.columnBgs[0] ?? theme.badgeBg;
-      ctx.globalAlpha = band.tone === 'break' ? 0.45 : 0.6;
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = palette.fixedBandBg;
       ctx.fillRect(dropX, y, dropW, height);
-      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = palette.fixedBandBorder;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(dropX + 0.5, y + 0.5, Math.max(0, dropW - 1), Math.max(0, height - 1));
+      ctx.setLineDash([]);
       ctx.font = `500 11px ${FONT_FAMILY}`;
-      ctx.fillStyle = theme.textSecondary;
+      ctx.fillStyle = palette.fixedBandText;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(`${formatMinutesAsTime(band.startMinutes)}–${formatMinutesAsTime(band.endMinutes)} ${band.label}`, dropX + 8, y + 4);
@@ -368,44 +637,48 @@ export function TimetableCanvasBoard({
       );
     }
 
-    if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes !== null) {
-      const previewY = minutesToTimelineY(pointerState.previewStartMinutes);
-      const clampedDuration = Math.min(pointerState.durationMinutes, TIMELINE_END_MINUTES - pointerState.previewStartMinutes);
-      const previewH = Math.max(22.5, clampedDuration * PIXELS_PER_MINUTE);
-      ctx.save();
-      ctx.fillStyle = theme.primary;
-      ctx.globalAlpha = 0.14;
-      roundedRect(ctx, dropX + 2, previewY, Math.max(0, dropW - 4), previewH, 6);
-      ctx.fill();
-      ctx.globalAlpha = 0.85;
-      ctx.strokeStyle = theme.primary;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 3]);
-      roundedRect(ctx, dropX + 2, previewY, Math.max(0, dropW - 4), previewH, 6);
-      ctx.stroke();
-      ctx.restore();
-    }
+    const buildSlotCardData = (
+      slot: { issueId: number; startMinutes: number; durationMinutes: number },
+      isOverlapping: boolean,
+    ) => {
+      const entity = entityById.get(slot.issueId);
+      const slotIssue = cardIssueById.get(slot.issueId);
+      const trackerName = entity && entity.tracker_id !== null ? trackerNameById.get(entity.tracker_id) ?? null : null;
+      return {
+        issueId: slot.issueId,
+        subject: entity?.subject ?? '',
+        trackerId: entity?.tracker_id ?? null,
+        trackerName,
+        priorityName: entity?.priority_name ?? null,
+        priorityIndex: entity?.priority_id != null ? (priorityIndexById.get(entity.priority_id) ?? -1) : null,
+        dueDate: entity?.due_date ?? null,
+        doneRatio: entity?.done_ratio ?? null,
+        canEdit: canEditIssue(slotIssue),
+        canEditDoneRatio: Boolean(slotIssue?.permissions?.can_edit_done_ratio),
+        subjectHovered: hover.slotSubjectIssueId === slot.issueId,
+        labels,
+        timeRangeLabel: formatSlotTimeRange(slot, labels.timetable_record_minutes_chip),
+        isOverlapping,
+        overlapLabel: labels.timetable_exec_overlap_badge ?? 'Overlap',
+        activeTimerMode: activeTimerModeFor(dailyState, slot.issueId),
+        showPlayButton: Boolean(onStartFocus),
+      };
+    };
+
+    const draggingSlotId = pointerState.phase === 'dragging' && pointerState.source === 'slot'
+      ? pointerState.issueId
+      : null;
 
     const slotHits: TimetableHitSnapshot['slots'] = [];
     for (const item of geometry.slots) {
-      const entity = entityById.get(item.slot.issueId);
-      const trackerName = entity && entity.tracker_id !== null ? trackerNameById.get(entity.tracker_id) ?? null : null;
+      if (draggingSlotId === item.slot.issueId) continue;
       const hits = drawTimetableSlotCard(
         ctx,
         item.rect,
-        {
-          issueId: item.slot.issueId,
-          subject: entity?.subject ?? '',
-          trackerId: entity?.tracker_id ?? null,
-          trackerName,
-          timeRangeLabel: formatSlotTimeRange(item.slot, labels.timetable_record_minutes_chip),
-          isOverlapping: item.isOverlapping,
-          overlapLabel: labels.timetable_exec_overlap_badge ?? 'Overlap',
-          activeTimerMode: activeTimerModeFor(dailyState, item.slot.issueId),
-          showPlayButton: Boolean(onStartFocus),
-        },
+        buildSlotCardData(item.slot, item.isOverlapping),
         theme,
         fontSize,
+        colorTheme,
       );
       slotHits.push({
         issueId: item.slot.issueId,
@@ -415,57 +688,85 @@ export function TimetableCanvasBoard({
         playButton: hits.playButton,
         removeButton: hits.removeButton,
         resizeHandle: hits.resizeHandle,
+        subject: hits.subject,
+        editButton: hits.editButton,
+        priorityBadge: hits.priorityBadge,
+        dateBadge: hits.dateBadge,
+        progressBadge: hits.progressBadge,
       });
     }
+
+    if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes !== null) {
+      const snappedStart = pointerState.previewStartMinutes;
+      const clampedDuration = Math.min(pointerState.durationMinutes, TIMELINE_END_MINUTES - snappedStart);
+      const slideRect = {
+        x: dropX + 2,
+        y: minutesToTimelineY(snappedStart),
+        width: Math.max(0, dropW - 4),
+        height: Math.max(22.5, clampedDuration * PIXELS_PER_MINUTE),
+      };
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      drawTimetableSlotCard(
+        ctx,
+        slideRect,
+        buildSlotCardData(
+          { issueId: pointerState.issueId, startMinutes: snappedStart, durationMinutes: clampedDuration },
+          false,
+        ),
+        theme,
+        fontSize,
+        colorTheme,
+      );
+      ctx.restore();
+    }
     ctx.restore();
 
-    if (pointerState.phase === 'dragging') {
-      const draggedIssue = cardIssueById.get(pointerState.issueId);
-      if (draggedIssue) {
-        const overlayWidth = Math.max(180, Math.min(LEFT_PANE_WIDTH - 20, geometry.dropzoneRect.width));
-        const unrecordedSeconds = dailyState.dailyLogs[String(draggedIssue.id)]?.unrecordedSeconds ?? 0;
-        const subtasksExpanded = expandedIssueIds.has(draggedIssue.id);
-        const overlayHeight = measureTimetableCardHeight(draggedIssue, metrics, {
-          measureSubjectLines,
-          fontSize,
-          cardWidth: overlayWidth,
-          currentProjectId: data.meta.project_id,
-          cardDisplayMode,
-          subtasksExpanded,
-          hasUnrecordedBadge: unrecordedSeconds > 0,
-        });
-        ctx.save();
-        ctx.globalAlpha = 0.9;
-        drawTimetableCard(
-          ctx,
+    if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes === null) {
+      const colCardWidth = geometry.leftColumns[0]?.rect.width ?? (LEFT_PANE_WIDTH - 20);
+      const overlayWidth = Math.max(180, Math.min(colCardWidth, Math.max(180, dropW - 4)));
+      const overlayHeight = Math.max(22.5, pointerState.durationMinutes * PIXELS_PER_MINUTE);
+      const startMinutesFallback = dailyState.slots[String(pointerState.issueId)]?.startMinutes ?? TIMELINE_START_MINUTES;
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      drawTimetableSlotCard(
+        ctx,
+        {
+          x: pointerState.current.x - pointerState.offset.x,
+          y: pointerState.current.y - pointerState.offset.y,
+          width: overlayWidth,
+          height: overlayHeight,
+        },
+        buildSlotCardData(
           {
-            x: pointerState.current.x - pointerState.offset.x,
-            y: pointerState.current.y - pointerState.offset.y,
-            width: overlayWidth,
-            height: overlayHeight,
+            issueId: pointerState.issueId,
+            startMinutes: startMinutesFallback,
+            durationMinutes: pointerState.durationMinutes,
           },
-          draggedIssue,
-          data,
-          trackerCatalog,
-          theme,
-          metrics,
-          fontSize,
-          cardDisplayMode,
-          {
-            placed: Boolean(dailyState.slots[String(draggedIssue.id)]),
-            activeTimerMode: activeTimerModeFor(dailyState, draggedIssue.id),
-            unrecordedLabel: unrecordedSeconds > 0 ? formatUnrecordedLabel(unrecordedSeconds, labels) : null,
-            subtasksExpanded,
-            labels,
-          },
-        );
-        ctx.restore();
-      }
+          false,
+        ),
+        theme,
+        fontSize,
+        colorTheme,
+      );
+      ctx.restore();
     }
 
     ctx.restore();
-    hitSnapshotRef.current = { leftCards: leftCardHits, slots: slotHits };
+    hitSnapshotRef.current = { leftCards: leftCardHits, leftRectMap, slots: slotHits };
+    if (lastPointerRef.current !== null && pointerRef.current.phase === 'idle') {
+      const idleHit = hitTestTimetableCanvas(
+        lastPointerRef.current,
+        hitSnapshotRef.current,
+        scrollRef.current,
+        geometry.leftPaneRect.width,
+        data,
+        leftTopInset,
+      );
+      applyCursor(getTimetableCursor('idle', idleHit.kind));
+    }
   }, [
+    applyCursor,
     cardDisplayMode,
     cardIssueById,
     colorTheme,
@@ -477,8 +778,12 @@ export function TimetableCanvasBoard({
     fontSize,
     labels,
     leftCardIssues,
+    leftColumnInputs,
+    leftPaneWidth,
+    leftTopInset,
     metrics,
     onStartFocus,
+    priorityIndexById,
     trackerCatalog,
     trackerNameById,
     unrecordedIssueSet,
@@ -486,15 +791,19 @@ export function TimetableCanvasBoard({
 
   const scheduleDrawRef = useRef<() => void>(() => {});
   const handleResize = useCallback(() => {
+    syncMeasuredCanvasWidth();
     scheduleDrawRef.current();
-  }, []);
+  }, [syncMeasuredCanvasWidth]);
 
   const handleEscape = useCallback(() => {
     if (pointerRef.current.phase === 'idle') return;
+    if (pointerRef.current.phase === 'resizing_pane') {
+      onPreviewLeftPaneWidth?.(null);
+    }
     pointerRef.current = cancelTimetablePointer(pointerRef.current);
-    setCursor('default');
+    applyCursor('default');
     scheduleDrawRef.current();
-  }, []);
+  }, [applyCursor, onPreviewLeftPaneWidth]);
 
   const scheduleDraw = useCanvasLifecycle({
     hostRef,
@@ -510,13 +819,79 @@ export function TimetableCanvasBoard({
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   };
 
+  const isBusy = (issueId: number): boolean => busyIssueIds?.has(issueId) ?? false;
+
+  const computeHoverState = (hit: ReturnType<typeof hitTestTimetableCanvas>): TimetableHoverState => {
+    switch (hit.kind) {
+      case 'left_card_subject':
+        return {
+          cardIssueId: hit.issueId,
+          subtaskKey: null,
+          subjectHover: { kind: 'card_subject', id: String(hit.issueId) },
+          slotSubjectIssueId: null,
+        };
+      case 'left_edit':
+      case 'left_delete':
+      case 'left_priority':
+      case 'left_date':
+      case 'left_progress':
+      case 'left_card':
+        return {
+          cardIssueId: hit.issueId,
+          subtaskKey: null,
+          subjectHover: null,
+          slotSubjectIssueId: null,
+        };
+      case 'left_subtask_subject':
+        return {
+          cardIssueId: hit.issueId,
+          subtaskKey: `${hit.issueId}:${hit.subtaskId}`,
+          subjectHover: { kind: 'subtask_subject', id: `${hit.issueId}:${hit.subtaskId}` },
+          slotSubjectIssueId: null,
+        };
+      case 'left_subtask_check':
+      case 'left_subtask_progress':
+      case 'left_subtask_edit':
+      case 'left_subtask_delete':
+        return {
+          cardIssueId: hit.issueId,
+          subtaskKey: `${hit.issueId}:${hit.subtaskId}`,
+          subjectHover: null,
+          slotSubjectIssueId: null,
+        };
+      case 'slot_subject':
+        return {
+          cardIssueId: null,
+          subtaskKey: null,
+          subjectHover: null,
+          slotSubjectIssueId: hit.issueId,
+        };
+      default:
+        return EMPTY_HOVER_STATE;
+    }
+  };
+
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0) return;
     const point = toLocalPoint(event);
-    const leftPaneWidth = geometryRef.current?.leftPaneRect.width ?? LEFT_PANE_WIDTH;
-    const hit = hitTestTimetableCanvas(point, hitSnapshotRef.current, scrollRef.current, leftPaneWidth);
+    lastPointerRef.current = point;
+    const leftPaneWidthValue = geometryRef.current?.leftPaneRect.width ?? resolveLeftPaneWidth(leftPaneWidth, leftColumns?.length ?? 1, measuredCanvasWidth);
+    const hit = hitTestTimetableCanvas(point, hitSnapshotRef.current, scrollRef.current, leftPaneWidthValue, data, leftTopInset);
 
-    if (hit.kind === 'left_play' || hit.kind === 'slot_play') {
+    if (hit.kind === 'pane_divider') {
+      const canvasWidth = readCanvasSize(hostRef.current, canvasRef.current).width;
+      pointerRef.current = startTimetablePaneResize({
+        pointerId: event.pointerId,
+        startX: point.x,
+        initialWidth: leftPaneWidthValue,
+        canvasWidth,
+      });
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      applyCursor('col-resize');
+      scheduleDraw();
+      return;
+    }
+    if (hit.kind === 'slot_play') {
       onStartFocus?.(hit.issueId);
       return;
     }
@@ -528,6 +903,83 @@ export function TimetableCanvasBoard({
       onRemoveSlot(hit.issueId);
       return;
     }
+    if (hit.kind === 'left_subtask_check') {
+      if (isBusy(hit.subtaskId)) return;
+      const issue = cardIssueById.get(hit.issueId);
+      if (!subtaskPermissions(issue, hit.subtaskId)?.can_move || !issue || !onSubtaskToggle) return;
+      const subtask = findSubtaskInTree(issue.subtasks, hit.subtaskId);
+      if (!subtask) return;
+      onSubtaskToggle(hit.subtaskId, subtask.is_closed ?? false);
+      return;
+    }
+    if (hit.kind === 'left_subtask_subject') {
+      if (isBusy(hit.subtaskId)) return;
+      onView?.(hit.subtaskId);
+      return;
+    }
+    if (hit.kind === 'left_subtask_progress') {
+      if (isBusy(hit.subtaskId)) return;
+      event.preventDefault();
+      const issue = cardIssueById.get(hit.issueId);
+      const perms = subtaskPermissions(issue, hit.subtaskId);
+      if (!perms?.can_edit || !perms?.can_edit_done_ratio || !onProgressClick) return;
+      const subtask = findSubtaskInTree(issue?.subtasks, hit.subtaskId);
+      if (!subtask) return;
+      onProgressClick(hit.subtaskId, subtask.done_ratio ?? 0, event.clientX, event.clientY, event.currentTarget);
+      return;
+    }
+    if (hit.kind === 'left_subtask_edit') {
+      if (isBusy(hit.subtaskId)) return;
+      const issue = cardIssueById.get(hit.issueId);
+      if (!subtaskPermissions(issue, hit.subtaskId)?.can_edit) return;
+      onEdit?.(hit.subtaskId);
+      return;
+    }
+    if (hit.kind === 'left_subtask_delete') {
+      if (isBusy(hit.subtaskId)) return;
+      const issue = cardIssueById.get(hit.issueId);
+      if (!subtaskPermissions(issue, hit.subtaskId)?.can_delete) return;
+      onDelete?.(hit.subtaskId);
+      return;
+    }
+    if (hit.kind === 'left_edit' || hit.kind === 'slot_edit') {
+      if (isBusy(hit.issueId)) return;
+      const issue = cardIssueById.get(hit.issueId);
+      if (!canEditIssue(issue)) return;
+      onEdit?.(hit.issueId);
+      return;
+    }
+    if (hit.kind === 'left_delete') {
+      if (isBusy(hit.issueId)) return;
+      const issue = cardIssueById.get(hit.issueId);
+      if (!canDeleteIssue(issue)) return;
+      onDelete?.(hit.issueId);
+      return;
+    }
+    if (hit.kind === 'left_priority' || hit.kind === 'slot_priority') {
+      if (isBusy(hit.issueId)) return;
+      event.preventDefault();
+      const issue = cardIssueById.get(hit.issueId);
+      if (!canEditIssue(issue) || !issue || !onPriorityClick) return;
+      onPriorityClick(hit.issueId, issue.priority_id ?? 2, event.clientX, event.clientY, event.currentTarget);
+      return;
+    }
+    if (hit.kind === 'left_date' || hit.kind === 'slot_date') {
+      if (isBusy(hit.issueId)) return;
+      event.preventDefault();
+      const issue = cardIssueById.get(hit.issueId);
+      if (!canEditIssue(issue) || !issue || !onDateClick) return;
+      onDateClick(hit.issueId, issue.due_date ?? null, event.clientX, event.clientY, event.currentTarget);
+      return;
+    }
+    if (hit.kind === 'left_progress' || hit.kind === 'slot_progress') {
+      if (isBusy(hit.issueId)) return;
+      event.preventDefault();
+      const issue = cardIssueById.get(hit.issueId);
+      if (!canEditIssue(issue) || !issue?.permissions?.can_edit_done_ratio || !onProgressClick) return;
+      onProgressClick(hit.issueId, issue.done_ratio ?? 0, event.clientX, event.clientY, event.currentTarget);
+      return;
+    }
     if (hit.kind === 'slot_resize') {
       pointerRef.current = startTimetableResize({
         issueId: hit.issueId,
@@ -537,11 +989,11 @@ export function TimetableCanvasBoard({
         initialDurationMinutes: hit.durationMinutes,
       });
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      setCursor('ns-resize');
+      applyCursor('ns-resize');
       scheduleDraw();
       return;
     }
-    if (hit.kind === 'left_card') {
+    if (hit.kind === 'left_card' || hit.kind === 'left_card_subject') {
       const existing = dailyState.slots[String(hit.issueId)];
       pointerRef.current = startTimetableCardPress({
         issueId: hit.issueId,
@@ -555,12 +1007,13 @@ export function TimetableCanvasBoard({
         durationMinutes: existing?.durationMinutes,
       });
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      setCursor('grabbing');
+      applyCursor('move');
       return;
     }
-    if (hit.kind === 'slot_body') {
-      const dropzoneWidth = geometryRef.current?.dropzoneRect.width ?? LEFT_PANE_WIDTH;
-      const overlayWidth = Math.max(180, Math.min(LEFT_PANE_WIDTH - 20, dropzoneWidth));
+    if (hit.kind === 'slot_body' || hit.kind === 'slot_subject') {
+      const colCardWidth = geometryRef.current?.leftColumns[0]?.rect.width ?? (LEFT_PANE_WIDTH - 20);
+      const dropzoneWidth = geometryRef.current?.dropzoneRect.width ?? colCardWidth;
+      const overlayWidth = Math.max(180, Math.min(colCardWidth, dropzoneWidth));
       pointerRef.current = startTimetableCardPress({
         issueId: hit.issueId,
         source: 'slot',
@@ -573,12 +1026,32 @@ export function TimetableCanvasBoard({
         durationMinutes: hit.durationMinutes,
       });
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      setCursor('grabbing');
+      applyCursor('move');
     }
+  };
+
+  const syncIdleCursorAtPoint = (point: { x: number; y: number }) => {
+    const leftPaneWidthValue = geometryRef.current?.leftPaneRect.width ?? resolveLeftPaneWidth(leftPaneWidth, leftColumns?.length ?? 1, measuredCanvasWidth);
+    const hit = hitTestTimetableCanvas(point, hitSnapshotRef.current, scrollRef.current, leftPaneWidthValue, data, leftTopInset);
+    const nextHover = computeHoverState(hit);
+    if (!sameHoverState(hoverRef.current, nextHover)) {
+      hoverRef.current = nextHover;
+      scheduleDraw();
+    }
+    applyCursor(getTimetableCursor('idle', hit.kind));
+    return hit;
+  };
+
+  const handlePointerEnter = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const point = toLocalPoint(event);
+    lastPointerRef.current = point;
+    if (pointerRef.current.phase !== 'idle') return;
+    syncIdleCursorAtPoint(point);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const point = toLocalPoint(event);
+    lastPointerRef.current = point;
     const active = pointerRef.current;
     if (active.phase !== 'idle') {
       if (active.pointerId !== event.pointerId) return;
@@ -588,17 +1061,43 @@ export function TimetableCanvasBoard({
         width: 0,
         height: 0,
       };
-      pointerRef.current = advanceTimetablePointer(active, point, dropzoneRect, scrollRef.current.right);
+      const leftPaneRect = geometryRef.current?.leftPaneRect
+        ? {
+          x: geometryRef.current.leftPaneRect.x,
+          y: leftTopInset,
+          width: geometryRef.current.leftPaneRect.width,
+          height: Math.max(0, geometryRef.current.leftPaneRect.height - leftTopInset),
+        }
+        : null;
+      const resolvedSnap = resolveSnapMinutes(snapMinutes);
+      const nextPointer = advanceTimetablePointer(
+        active,
+        point,
+        dropzoneRect,
+        scrollRef.current.right,
+        leftPaneRect,
+        resolvedSnap,
+      );
+      pointerRef.current = nextPointer;
+      applyCursor(getTimetableCursor(nextPointer.phase));
+      if (nextPointer.phase === 'resizing_pane') {
+        onPreviewLeftPaneWidth?.(nextPointer.previewWidth);
+      }
       scheduleDraw();
       return;
     }
 
-    const leftPaneWidth = geometryRef.current?.leftPaneRect.width ?? LEFT_PANE_WIDTH;
-    const hit = hitTestTimetableCanvas(point, hitSnapshotRef.current, scrollRef.current, leftPaneWidth);
-    if (hit.kind === 'slot_resize') setCursor('ns-resize');
-    else if (hit.kind === 'left_play' || hit.kind === 'slot_play' || hit.kind === 'left_subtask_toggle' || hit.kind === 'slot_remove') setCursor('pointer');
-    else if (hit.kind === 'left_card' || hit.kind === 'slot_body') setCursor('grab');
-    else setCursor('default');
+    syncIdleCursorAtPoint(point);
+  };
+
+  const handlePointerLeave = () => {
+    lastPointerRef.current = null;
+    if (pointerRef.current.phase !== 'idle') return;
+    applyCursor('default');
+    if (!sameHoverState(hoverRef.current, EMPTY_HOVER_STATE)) {
+      hoverRef.current = EMPTY_HOVER_STATE;
+      scheduleDraw();
+    }
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -607,11 +1106,22 @@ export function TimetableCanvasBoard({
     const { nextState, action } = finishTimetablePointer(active);
     pointerRef.current = nextState;
     releasePointerCaptureIfHeld(event.currentTarget, event.pointerId);
-    setCursor('default');
+    const point = toLocalPoint(event);
+    lastPointerRef.current = point;
+    const hit = syncIdleCursorAtPoint(point);
     scheduleDraw();
 
-    if (action.kind === 'place_or_move') {
+    if (action.kind === 'resize_pane') {
+      onPreviewLeftPaneWidth?.(null);
+      onChangeLeftPaneWidth?.(action.width);
+    } else if (action.kind === 'click') {
+      if ((hit.kind === 'left_card_subject' || hit.kind === 'slot_subject') && !isBusy(hit.issueId)) {
+        onView?.(hit.issueId);
+      }
+    } else if (action.kind === 'place_or_move') {
       onPlaceOrMoveSlot(action.issueId, action.startMinutes, action.durationMinutes);
+    } else if (action.kind === 'remove_slot') {
+      onRemoveSlot(action.issueId);
     } else if (action.kind === 'resize') {
       onResizeSlot(action.issueId, action.durationMinutes);
     }
@@ -620,14 +1130,18 @@ export function TimetableCanvasBoard({
   const handlePointerCancel = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const active = pointerRef.current;
     if (active.phase === 'idle' || active.pointerId !== event.pointerId) return;
+    if (active.phase === 'resizing_pane') {
+      onPreviewLeftPaneWidth?.(null);
+    }
     pointerRef.current = cancelTimetablePointer(active);
     releasePointerCaptureIfHeld(event.currentTarget, event.pointerId);
-    setCursor('default');
+    applyCursor('default');
     scheduleDraw();
   };
 
   const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
     const point = toLocalPoint(event);
+    lastPointerRef.current = point;
     const geometry = geometryRef.current;
     if (!geometry) return;
     const viewHeight = readCanvasSize(hostRef.current, canvasRef.current).height;
@@ -638,18 +1152,194 @@ export function TimetableCanvasBoard({
       const maxScroll = Math.max(0, geometry.rightContentHeight - viewHeight);
       scrollRef.current.right = Math.max(0, Math.min(maxScroll, scrollRef.current.right + event.deltaY));
     }
+    if (pointerRef.current.phase === 'idle') {
+      syncIdleCursorAtPoint(point);
+    }
     scheduleDraw();
+  };
+
+  const resolvedHeaderLeftWidth = resolveLeftPaneWidth(
+    leftPaneWidth,
+    leftColumns?.length ?? 1,
+    measuredCanvasWidth,
+  );
+
+  const renderLeftCardMirror = (issue: BoardIssueEntity) => {
+    const unrecordedSeconds = dailyState.dailyLogs[String(issue.id)]?.unrecordedSeconds ?? 0;
+    const childIds = data.tree?.children_by_parent_id?.[String(issue.id)] ?? [];
+    const subtasks = childIds
+      .map((childId) => entityById.get(childId))
+      .filter((child): child is BoardIssueEntity => Boolean(child));
+    const isExpanded = expandedIssueIds.has(issue.id);
+    const cardIssue = cardIssueById.get(issue.id);
+    const busy = isBusy(issue.id);
+    return (
+      <div
+        key={issue.id}
+        className="rk-timetable-card"
+        data-testid={`timetable-left-card-${issue.id}`}
+      >
+        <span>#{issue.id} {issue.subject}</span>
+        {onView ? (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`${labels.view ?? 'View'} #${issue.id}`}
+            onClick={() => onView(issue.id)}
+          >
+            {issue.subject}
+          </button>
+        ) : null}
+        {onPriorityClick && canEditIssue(cardIssue) ? (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`${labels.issue_priority ?? 'Priority'} #${issue.id}`}
+            onClick={(event) => onPriorityClick(issue.id, issue.priority_id ?? 2, event.clientX, event.clientY, event.currentTarget)}
+          >
+            {issue.priority_name ?? labels.issue_priority ?? 'Priority'}
+          </button>
+        ) : null}
+        {onDateClick && canEditIssue(cardIssue) ? (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`${labels.due_date ?? 'Due date'} #${issue.id}`}
+            onClick={(event) => onDateClick(issue.id, issue.due_date ?? null, event.clientX, event.clientY, event.currentTarget)}
+          >
+            {issue.due_date ?? labels.due_date ?? 'Due date'}
+          </button>
+        ) : null}
+        {onProgressClick && canEditIssue(cardIssue) && cardIssue?.permissions?.can_edit_done_ratio ? (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`${labels.issue_done_ratio ?? 'Done ratio'} #${issue.id}`}
+            onClick={(event) => onProgressClick(issue.id, issue.done_ratio ?? 0, event.clientX, event.clientY, event.currentTarget)}
+          >
+            {issue.done_ratio ?? 0}%
+          </button>
+        ) : null}
+        {onEdit && canEditIssue(cardIssue) ? (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`${labels.edit ?? 'Edit'} #${issue.id}`}
+            onClick={() => onEdit(issue.id)}
+          >
+            edit
+          </button>
+        ) : null}
+        {onDelete && canDeleteIssue(cardIssue) ? (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`${labels.delete ?? 'Delete'} #${issue.id}`}
+            onClick={() => onDelete(issue.id)}
+          >
+            delete
+          </button>
+        ) : null}
+        {unrecordedSeconds > 0 ? <span>{formatUnrecordedLabel(unrecordedSeconds, labels)}</span> : null}
+        {subtasks.length > 0 ? (
+          <>
+            <button
+              type="button"
+              aria-expanded={isExpanded}
+              aria-label={`${labels.timetable_exec_subtasks_toggle ?? 'Toggle subtasks'} #${issue.id}`}
+              onClick={() => onToggleSubtasks(issue.id)}
+            >
+              {subtasks.length}
+            </button>
+            {isExpanded ? (
+              <ul>
+                {subtasks.map((subtask) => {
+                  const subPerms = subtaskPermissions(cardIssue, subtask.id);
+                  const subBusy = isBusy(subtask.id);
+                  return (
+                    <li key={subtask.id}>
+                      <span>#{subtask.id} {subtask.subject}</span>
+                      {onSubtaskToggle && subPerms?.can_move ? (
+                        <button
+                          type="button"
+                          disabled={subBusy}
+                          aria-label={`Toggle subtask #${subtask.id}`}
+                          onClick={() => onSubtaskToggle(subtask.id, Boolean(subtask.is_closed || closedIssueIds.has(subtask.id)))}
+                        >
+                          ✓
+                        </button>
+                      ) : null}
+                      {onView ? (
+                        <button
+                          type="button"
+                          disabled={subBusy}
+                          aria-label={`${labels.view ?? 'View'} #${subtask.id}`}
+                          onClick={() => onView(subtask.id)}
+                        >
+                          {subtask.subject}
+                        </button>
+                      ) : null}
+                      {onProgressClick && subPerms?.can_edit && subPerms?.can_edit_done_ratio ? (
+                        <button
+                          type="button"
+                          disabled={subBusy}
+                          aria-label={`${labels.issue_done_ratio ?? 'Done ratio'} #${subtask.id}`}
+                          onClick={(event) => onProgressClick(subtask.id, subtask.done_ratio ?? 0, event.clientX, event.clientY, event.currentTarget)}
+                        >
+                          {subtask.done_ratio ?? 0}%
+                        </button>
+                      ) : null}
+                      {onEdit && subPerms?.can_edit ? (
+                        <button
+                          type="button"
+                          disabled={subBusy}
+                          aria-label={`${labels.edit ?? 'Edit'} #${subtask.id}`}
+                          onClick={() => onEdit(subtask.id)}
+                        >
+                          edit
+                        </button>
+                      ) : null}
+                      {onDelete && subPerms?.can_delete ? (
+                        <button
+                          type="button"
+                          disabled={subBusy}
+                          aria-label={`${labels.delete ?? 'Delete'} #${subtask.id}`}
+                          onClick={() => onDelete(subtask.id)}
+                        >
+                          delete
+                        </button>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    );
   };
 
   return (
     <div ref={hostRef} className="rk-timetable-canvas-host" data-testid="timetable-timeline-dropzone">
+      {leftPaneHeader ? (
+        <div
+          className="rk-timetable-pane-bar-left"
+          aria-label={leftPaneHeaderAriaLabel}
+          style={{ width: `${resolvedHeaderLeftWidth}px` }}
+        >
+          {leftPaneHeader}
+        </div>
+      ) : null}
       <canvas
         ref={canvasRef}
         className="rk-timetable-canvas"
         data-testid="timetable-canvas"
         style={{ cursor }}
+        onPointerEnter={handlePointerEnter}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onLostPointerCapture={handlePointerCancel}
@@ -657,52 +1347,36 @@ export function TimetableCanvasBoard({
       />
 
       <div className="rk-timetable-a11y-mirror">
-        {leftIssues.map((issue) => {
-          const unrecordedSeconds = dailyState.dailyLogs[String(issue.id)]?.unrecordedSeconds ?? 0;
-          const childIds = data.tree?.children_by_parent_id?.[String(issue.id)] ?? [];
-          const subtasks = childIds
-            .map((childId) => entityById.get(childId))
-            .filter((child): child is BoardIssueEntity => Boolean(child));
-          const isExpanded = expandedIssueIds.has(issue.id);
-          return (
-            <div
-              key={issue.id}
-              className="rk-timetable-card"
-              data-testid={`timetable-left-card-${issue.id}`}
-            >
-              <span>#{issue.id} {issue.subject}</span>
-              {unrecordedSeconds > 0 ? <span>{formatUnrecordedLabel(unrecordedSeconds, labels)}</span> : null}
-              {onStartFocus ? (
-                <button
-                  type="button"
-                  aria-label={`${labels.timetable_timer_start ?? 'Start focus timer'} #${issue.id}`}
-                  onClick={() => onStartFocus(issue.id)}
-                >
-                  ▶
-                </button>
-              ) : null}
-              {subtasks.length > 0 ? (
-                <>
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    aria-label={`${labels.timetable_exec_subtasks_toggle ?? 'Toggle subtasks'} #${issue.id}`}
-                    onClick={() => onToggleSubtasks(issue.id)}
-                  >
-                    {subtasks.length}
-                  </button>
-                  {isExpanded ? (
-                    <ul>
-                      {subtasks.map((subtask) => (
-                        <li key={subtask.id}>#{subtask.id} {subtask.subject}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </>
+        {leftColumns && leftColumns.length >= 2 ? (
+          leftColumns.map((col) => (
+            <div key={col.statusId} data-testid={`timetable-left-column-${col.statusId}`}>
+              <span>{col.title} ({col.totalCount})</span>
+              {col.issues.map(renderLeftCardMirror)}
+              {col.issues.length === 0 ? (
+                <span>{labels.timetable_exec_left_empty ?? 'No issues in the selected target columns.'}</span>
               ) : null}
             </div>
-          );
-        })}
+          ))
+        ) : leftIssues.map(renderLeftCardMirror)}
+
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={labels.timetable_exec_resize_left_pane ?? 'Resize left pane width'}
+          data-testid="timetable-pane-divider"
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (!onChangeLeftPaneWidth) return;
+            const currentWidth = resolveLeftPaneWidth(leftPaneWidth, leftColumns?.length ?? 1);
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault();
+              onChangeLeftPaneWidth(resolveLeftPaneWidth(currentWidth - 20, leftColumns?.length ?? 1));
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault();
+              onChangeLeftPaneWidth(resolveLeftPaneWidth(currentWidth + 20, leftColumns?.length ?? 1));
+            }
+          }}
+        />
 
         {fixedBands.map((band) => (
           <div key={band.id} className={`rk-timetable-band${band.tone === 'break' ? ' is-break' : ''}`}>
@@ -713,6 +1387,8 @@ export function TimetableCanvasBoard({
         {slotLayoutItems.map((item) => {
           const { slot, columnIndex, columnCount, isOverlapping } = item;
           const entity = entityById.get(slot.issueId);
+          const slotIssue = cardIssueById.get(slot.issueId);
+          const busy = isBusy(slot.issueId);
           return (
             <div
               key={slot.issueId}
@@ -723,6 +1399,56 @@ export function TimetableCanvasBoard({
               <span>#{slot.issueId}{entity ? ` ${entity.subject}` : ''}</span>
               <span>{formatSlotTimeRange(slot, labels.timetable_record_minutes_chip)}</span>
               {isOverlapping ? <span>{labels.timetable_exec_overlap_badge ?? 'Overlap'}</span> : null}
+              {onView && entity ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`${labels.view ?? 'View'} slot #${slot.issueId}`}
+                  onClick={() => onView(slot.issueId)}
+                >
+                  {entity.subject}
+                </button>
+              ) : null}
+              {onPriorityClick && entity && canEditIssue(slotIssue) ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`${labels.issue_priority ?? 'Priority'} slot #${slot.issueId}`}
+                  onClick={(event) => onPriorityClick(slot.issueId, entity.priority_id ?? 2, event.clientX, event.clientY, event.currentTarget)}
+                >
+                  {entity.priority_name ?? labels.issue_priority ?? 'Priority'}
+                </button>
+              ) : null}
+              {onDateClick && entity && canEditIssue(slotIssue) ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`${labels.due_date ?? 'Due date'} slot #${slot.issueId}`}
+                  onClick={(event) => onDateClick(slot.issueId, entity.due_date ?? null, event.clientX, event.clientY, event.currentTarget)}
+                >
+                  {entity.due_date ?? labels.due_date ?? 'Due date'}
+                </button>
+              ) : null}
+              {onProgressClick && entity && canEditIssue(slotIssue) && slotIssue?.permissions?.can_edit_done_ratio ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`${labels.issue_done_ratio ?? 'Done ratio'} slot #${slot.issueId}`}
+                  onClick={(event) => onProgressClick(slot.issueId, entity.done_ratio ?? 0, event.clientX, event.clientY, event.currentTarget)}
+                >
+                  {entity.done_ratio ?? 0}%
+                </button>
+              ) : null}
+              {onEdit && canEditIssue(slotIssue) ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`${labels.edit ?? 'Edit'} slot #${slot.issueId}`}
+                  onClick={() => onEdit(slot.issueId)}
+                >
+                  edit
+                </button>
+              ) : null}
               {onStartFocus ? (
                 <button
                   type="button"
@@ -746,12 +1472,13 @@ export function TimetableCanvasBoard({
                 data-testid={`timetable-resize-${slot.issueId}`}
                 tabIndex={0}
                 onKeyDown={(event) => {
+                  const step = resolveSnapMinutes(snapMinutes);
                   if (event.key === 'ArrowDown') {
                     event.preventDefault();
-                    onResizeSlot(slot.issueId, slot.durationMinutes + TIMELINE_SNAP_MINUTES);
+                    onResizeSlot(slot.issueId, slot.durationMinutes + step);
                   } else if (event.key === 'ArrowUp') {
                     event.preventDefault();
-                    onResizeSlot(slot.issueId, slot.durationMinutes - TIMELINE_SNAP_MINUTES);
+                    onResizeSlot(slot.issueId, slot.durationMinutes - step);
                   }
                 }}
               />

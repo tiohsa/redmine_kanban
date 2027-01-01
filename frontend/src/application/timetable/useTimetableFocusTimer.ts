@@ -6,12 +6,14 @@ import {
   type CreateHeavyInterruptIssuePayload,
   type CreateHeavyInterruptIssueResponse,
 } from '../../infrastructure/api/timetableApi';
+import { requestBrowserNotificationPermission } from '../../infrastructure/runtime/browserNotification';
 import { subscribeSecondClock } from '../../infrastructure/runtime/clock';
 import { readTimetableDailyState } from '../../infrastructure/storage/timetableStorage';
 import { minutesToRedmineHours, roundUpToFiveMinutes } from '../../model/timetable/domain';
 import type { RetryQueueEntry } from '../../model/timetable/retryQueue';
 import { isDuplicateSubmission, pauseRolloverTimer } from '../../model/timetable/rollover';
 import {
+  canStartFocusTimer,
   completeLightInterruption,
   discardIssueTimeLog,
   extendActiveSlot,
@@ -237,14 +239,23 @@ export function useTimetableFocusTimer({
 
   const startFocus = useCallback(
     (issueId: number) => {
+      if (!canStartFocusTimer(dailyState, issueId)) {
+        return;
+      }
       if (workTimerActive) {
         warnWorkTimerActive();
         return;
       }
+      requestBrowserNotificationPermission();
       setFeedback(null);
-      updateDailyState((prev, now) => startFocusTimer(prev, issueId, now));
+      let started = false;
+      updateDailyState((prev, now) => {
+        if (!canStartFocusTimer(prev, issueId)) return prev;
+        started = true;
+        return startFocusTimer(prev, issueId, now);
+      });
 
-      if (settings.startStatusId !== null) {
+      if (started && settings.startStatusId !== null) {
         const failureMessage =
           labels.timetable_timer_status_transition_failed ||
           'Timer started, but the status could not be updated.';
@@ -260,6 +271,7 @@ export function useTimetableFocusTimer({
       }
     },
     [
+      dailyState,
       labels.timetable_timer_status_transition_failed,
       onTransitionStatus,
       settings.startStatusId,

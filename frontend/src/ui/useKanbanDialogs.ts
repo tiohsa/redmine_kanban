@@ -22,7 +22,8 @@ type DatePopupState = {
   currentDate: string | null;
   x: number;
   y: number;
-  boardPoint: { x: number; y: number };
+  boardPoint?: { x: number; y: number };
+  restoreFocusTo?: HTMLElement | null;
   openingId: number;
   offscreen?: boolean;
 };

@@ -9,6 +9,7 @@ import { useTimetableDailyState } from '../../application/timetable/useTimetable
 import { useTimetableSettings } from '../../application/timetable/useTimetableSettings';
 import { App } from '../App';
 import type { CanvasBoard, CanvasBoardHandle } from '../board/CanvasBoard';
+import cssContent from '../styles.css?raw';
 import { TimetableExecutionView } from './TimetableExecutionView';
 
 vi.mock('../board/CanvasBoard', async () => {
@@ -53,9 +54,6 @@ const LABELS: Record<string, string> = {
   timetable_exec_title: '今日の実行',
   timetable_exec_timer_idle: 'タイマー停止中',
   timetable_exec_unplaced_only: '未配置のみ',
-  timetable_exec_add_from_other: '+ 他の列から追加',
-  timetable_exec_add_picker_title: '親チケットを追加（当日表示のみ）',
-  timetable_exec_add_picker_empty: '追加できる他列の未完了チケットがありません。',
   timetable_exec_left_empty: '対象列に表示するチケットがありません。',
   timetable_exec_timeline_title: '今日のタイムライン (09:00–18:00)',
   timetable_exec_timeline_empty: '左ペインのカードをここへドロップして30分枠を配置できます。',
@@ -242,7 +240,12 @@ function dragCanvasPointer(canvas: HTMLElement, fromX: number, fromY: number, to
 function Harness({ data = SAMPLE_BOARD }: { data?: BoardData }) {
   const statuses = data.columns.map((column) => ({ id: column.id, name: column.name, isClosed: column.is_closed }));
   const settingsHook = useTimetableSettings({ dataUrl: DATA_URL, userId: USER_ID, statuses, open: false });
-  const dailyHook = useTimetableDailyState({ dataUrl: DATA_URL, userId: USER_ID, today: TODAY });
+  const dailyHook = useTimetableDailyState({
+    dataUrl: DATA_URL,
+    userId: USER_ID,
+    today: TODAY,
+    snapMinutes: settingsHook.settings.snapMinutes,
+  });
   return (
     <TimetableExecutionView
       data={data}
@@ -251,12 +254,10 @@ function Harness({ data = SAMPLE_BOARD }: { data?: BoardData }) {
       dailyState={dailyHook.state}
       onBack={() => {}}
       onOpenSettings={() => {}}
-      onOpenHelp={() => {}}
       onPlaceOrMoveSlot={dailyHook.placeOrMove}
       onResizeSlot={dailyHook.resize}
       onRemoveSlot={dailyHook.remove}
       onClearUnclosed={dailyHook.clearUnclosed}
-      onAddExtraIssue={dailyHook.addExtraIssue}
       fontSize={13}
       cardDisplayMode="standard"
       colorTheme="light"
@@ -301,15 +302,16 @@ describe('TimetableExecutionView', () => {
     expect(execButton.compareDocumentPosition(displayButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(execButton);
-    expect(await screen.findByText('タイマー停止中')).toBeTruthy();
+    expect(await screen.findByTestId('timetable-canvas')).toBeTruthy();
+    expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
     expect(canvas.parentElement?.hasAttribute('hidden')).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'カンバン' }));
     expect(canvas.parentElement?.hasAttribute('hidden')).toBe(false);
-    expect(screen.queryByText('タイマー停止中')).toBeNull();
+    expect(screen.queryByTestId('timetable-canvas')).toBeNull();
   });
 
-  it('shows left-pane cards, unrecorded badge, subtask toggle isolation, and adds extra issue locally', () => {
+  it('shows left-pane cards, unrecorded badge, subtask toggle isolation, and renders existing extraIssueIds without add-from-other picker', () => {
     localStorage.setItem(DAILY_KEY, JSON.stringify({
       version: 1,
       date: TODAY,
@@ -317,21 +319,139 @@ describe('TimetableExecutionView', () => {
       slots: {},
       dailyLogs: { '10': { unrecordedSeconds: 1500, recordedSeconds: 0, extensionCount: 0 } },
       timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+      extraIssueIds: [30],
     }));
 
     renderHarness();
     expect(screen.getByTestId('timetable-left-card-10').textContent).toContain('未記録 25分');
-    expect(screen.queryByTestId('timetable-left-card-30')).toBeNull();
+    expect(screen.getByTestId('timetable-left-card-30')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '子タスクを開閉 #10' }));
     expect(screen.getByText('#11 Child subtask')).toBeTruthy();
     expect(screen.queryByTestId('timetable-slot-10')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '+ 他の列から追加' }));
-    fireEvent.click(screen.getByRole('button', { name: /#30 Backlog task/ }));
-    expect(screen.getByTestId('timetable-left-card-30')).toBeTruthy();
-    const persisted = JSON.parse(localStorage.getItem(DAILY_KEY)!);
-    expect(persisted.extraIssueIds).toEqual([30]);
+    expect(screen.queryByRole('button', { name: '+ 他の列から追加' })).toBeNull();
+  });
+
+  it('renders unified 1-row menu header with icon-only action buttons and no right-pane header or help button', () => {
+    const { container } = render(
+      <TimetableExecutionView
+        data={{
+          ...SAMPLE_BOARD,
+          labels: {
+            ...LABELS,
+            timetable_timer_light_interrupt: '軽微な割り込み',
+            timetable_heavy_create_trigger: '＋ 割り込み起票',
+            timetable_timer_bulk_record: '実績を一括記録 (%{count})',
+          },
+        }}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onStartFocus={() => {}}
+        onStartLightInterrupt={() => {}}
+        onSubmitHeavyInterrupt={async () => false}
+      />,
+    );
+
+    const header = container.querySelector('.rk-timetable-exec-header') as HTMLElement;
+    const headerLeft = container.querySelector('.rk-timetable-exec-header-left') as HTMLElement;
+    const headerRight = container.querySelector('.rk-timetable-exec-header-right') as HTMLElement;
+    expect(within(headerLeft).getByText(`今日の実行 (${TODAY} 09:00–18:00)`)).toBeTruthy();
+    expect(container.querySelector('.rk-timetable-date-label')).toBeNull();
+    expect(cssContent).toMatch(/\.rk-timetable-exec-header\s*\{[^}]*min-height:\s*40px;[^}]*padding:\s*4px 16px;/);
+    const backBtn = within(headerRight).getByRole('button', { name: 'カンバン' });
+    const clearBtn = within(headerRight).getByRole('button', { name: '未完了枠を一括解除' });
+    const lightBtn = within(headerRight).getByRole('button', { name: '軽微な割り込み' });
+    const settingsBtn = within(headerRight).getByRole('button', { name: '表示設定' });
+    expect(Boolean(clearBtn.compareDocumentPosition(backBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(backBtn.compareDocumentPosition(lightBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(backBtn.compareDocumentPosition(settingsBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(within(header).getByRole('button', { name: '実績を一括記録 (0)' })).toBeTruthy();
+    expect(within(header).getByRole('button', { name: '＋ 割り込み起票' }).getAttribute('title')).toBe('＋ 割り込み起票');
+    expect(within(header).queryByRole('button', { name: 'ヘルプ' })).toBeNull();
+    expect(within(header).queryByTestId('timetable-timer-bar')).toBeNull();
+    expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
+    expect(container.querySelector('.rk-timetable-pane-bar-right')).toBeNull();
+  });
+
+  it('renders active timer as bottom-right floating popup outside header and unifies header button height to 32px', () => {
+    const { container } = render(
+      <TimetableExecutionView
+        data={{
+          ...SAMPLE_BOARD,
+          labels: {
+            ...LABELS,
+            timetable_timer_stop: '停止',
+            timetable_timer_complete: '完了',
+            timetable_timer_extend_15: '+15分延長',
+            work_timer: '作業タイマー',
+          },
+        }}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+          dailyLogs: {},
+          timer: { mode: 'focus', issueId: 10, returnIssueId: null, startedAt: Date.now() - 65_000 },
+        }}
+        elapsedSeconds={65}
+        isOverdue
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    const header = container.querySelector('.rk-timetable-exec-header') as HTMLElement;
+    expect(within(header).queryByTestId('timetable-timer-bar')).toBeNull();
+    const popup = screen.getByTestId('timetable-timer-bar');
+    expect(popup.tagName).toBe('ASIDE');
+    expect(popup.classList.contains('rk-work-timer')).toBe(true);
+    expect(popup.classList.contains('rk-work-timer-running')).toBe(true);
+    expect(popup.getAttribute('data-mode')).toBe('focus');
+    expect(popup.getAttribute('data-overdue')).toBe('true');
+    const subject = popup.querySelector('.rk-work-timer-subject') as HTMLElement;
+    expect(subject.getAttribute('title')).toBe('#10 API implementation');
+    expect(within(popup).getByRole('button', { name: '+15分延長' })).toBeTruthy();
+    expect(within(popup).getByRole('button', { name: '停止' })).toBeTruthy();
+    expect(within(popup).getByRole('button', { name: '完了' })).toBeTruthy();
+    expect(cssContent).toMatch(/\.rk-timetable-exec-header\s+\.rk-timetable-control-btn\s*\{[^}]*height:\s*32px;/);
   });
 
   it('places, moves without duplicating, clamps out-of-range drops, and filters unplaced cards', () => {
@@ -339,9 +459,9 @@ describe('TimetableExecutionView', () => {
     const canvas = screen.getByTestId('timetable-canvas');
     mockCanvasRect(canvas);
 
-    // Card 10 starts at y=10; grabbing at y=40 gives offset.y=30.
+    // Card 10 starts at y=44(header)+10=54; grabbing at y=84 gives offset.y=30.
     // Dropping at y=109.5 puts card top at 79.5 -> 67.5px from dropzone.y(12) -> 45min -> 09:45–10:15 (30m)
-    dragCanvasPointer(canvas, 120, 40, 520, 109.5, 1);
+    dragCanvasPointer(canvas, 120, 84, 520, 109.5, 1);
     expect(screen.getByTestId('timetable-slot-10').textContent).toContain('09:45–10:15 (30分)');
 
     fireEvent.click(screen.getByRole('button', { name: '未配置のみ' }));
@@ -360,13 +480,23 @@ describe('TimetableExecutionView', () => {
     expect(screen.getByTestId('timetable-slot-10').textContent).toContain('09:00–09:15 (15分)');
   });
 
-  it('resizes slots with 15-minute steps, enforces min 15m and 18:00 upper clamp, and marks overlaps', () => {
+  it('resizes slots with 1-minute steps when configured, enforces min 15m and 18:00 upper clamp, and marks overlaps', () => {
+    localStorage.setItem('rk_timetable_settings:/projects/demo/kanban:user:7', JSON.stringify({
+      version: 1,
+      updatedAt: 100,
+      intakeIssueId: null,
+      defaultActivityId: null,
+      startStatusId: null,
+      completeStatusId: null,
+      targetStatusIds: [2],
+      snapMinutes: 1,
+    }));
     localStorage.setItem(DAILY_KEY, JSON.stringify({
       version: 1,
       date: TODAY,
       updatedAt: 100,
       slots: {
-        '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 16 },
         '40': { issueId: 40, startMinutes: 615, durationMinutes: 45 },
       },
       dailyLogs: {},
@@ -389,7 +519,8 @@ describe('TimetableExecutionView', () => {
     expect(screen.getByTestId('timetable-slot-10').getAttribute('data-overlapping')).toBe('false');
 
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
-    expect(screen.getByTestId('timetable-slot-10').textContent).toContain('10:00–10:30 (30分)');
+    expect(screen.getByTestId('timetable-slot-10').textContent).toContain('10:00–10:16 (16分)');
+    expect(screen.getByTestId('timetable-slot-10').getAttribute('data-overlapping')).toBe('true');
   });
 
   it('removes single slot and bulk-clears open slots while preserving closed slots and dailyLogs', () => {
@@ -471,12 +602,10 @@ describe('TimetableExecutionView', () => {
         }}
         onBack={() => {}}
         onOpenSettings={() => {}}
-        onOpenHelp={() => {}}
         onPlaceOrMoveSlot={() => {}}
         onResizeSlot={() => {}}
         onRemoveSlot={() => {}}
         onClearUnclosed={() => {}}
-        onAddExtraIssue={() => {}}
       />,
     );
 
@@ -485,5 +614,167 @@ describe('TimetableExecutionView', () => {
     expect(screen.getByText(/09:00–09:45 Morning triage & comms/)).toBeTruthy();
     expect(screen.getByText(/12:00–13:00 Lunch break/)).toBeTruthy();
     expect(screen.queryByText(/朝トリアージ|昼休憩/)).toBeNull();
+  });
+
+  it('inherits Kanban filter and sort order, renders 2 columns in Kanban column order, and assigns extra issues by status order', () => {
+    const onChangeLeftPaneWidth = vi.fn();
+    const { container } = render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          // Stored reversed vs board columns [1: New, 2: Today, 3: Closed]
+          targetStatusIds: [2, 1],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          // Closed status (3) should be placed in column 2 (Today) side
+          extraIssueIds: [20],
+        }}
+        filteredIssueIds={new Set([10, 30, 40])}
+        sortConfig={[{ field: 'due', direction: 'asc' }]}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onChangeLeftPaneWidth={onChangeLeftPaneWidth}
+      />,
+    );
+
+    const paneBarLeft = container.querySelector('.rk-timetable-pane-bar-left') as HTMLElement;
+    expect(paneBarLeft.style.width).toBe('620px');
+
+    const col1 = screen.getByTestId('timetable-left-column-1');
+    const col2 = screen.getByTestId('timetable-left-column-2');
+    expect(col1.compareDocumentPosition(col2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(col1.textContent).toContain('New (1)');
+    expect(col2.textContent).toContain('Today (3)');
+    expect(within(col1).getByTestId('timetable-left-card-30')).toBeTruthy();
+    expect(within(col2).getByTestId('timetable-left-card-20')).toBeTruthy();
+    expect(within(col2).getByTestId('timetable-left-card-10')).toBeTruthy();
+    expect(within(col2).getByTestId('timetable-left-card-40')).toBeTruthy();
+
+    const col2CardOrder = Array.from(col2.querySelectorAll('[data-testid^="timetable-left-card-"]')).map(
+      (node) => node.getAttribute('data-testid'),
+    );
+    expect(col2CardOrder).toEqual([
+      'timetable-left-card-20',
+      'timetable-left-card-10',
+      'timetable-left-card-40',
+    ]);
+
+    const divider = screen.getByTestId('timetable-pane-divider');
+    fireEvent.keyDown(divider, { key: 'ArrowRight' });
+    expect(onChangeLeftPaneWidth).toHaveBeenCalledWith(640);
+  });
+
+  it('filters out Kanban-excluded issues, shows empty columns, and respects custom leftPaneWidth', () => {
+    const { container } = render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [1, 2],
+          leftPaneWidth: 480,
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        filteredIssueIds={new Set([10])}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    const paneBarLeft = container.querySelector('.rk-timetable-pane-bar-left') as HTMLElement;
+    expect(paneBarLeft.style.width).toBe('480px');
+    expect(screen.getByTestId('timetable-left-column-1').textContent).toContain('New (0)');
+    expect(screen.getByTestId('timetable-left-column-1').textContent).toContain('対象列に表示するチケットがありません。');
+    expect(screen.queryByTestId('timetable-left-card-40')).toBeNull();
+    expect(screen.getByTestId('timetable-left-card-10')).toBeTruthy();
+  });
+
+  it('clamps left pane sub-header width on narrow viewports to match Canvas divider clamp', () => {
+    const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function mockNarrowRect(this: HTMLElement) {
+      if (this.classList.contains('rk-timetable-canvas-host')) {
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 700,
+          bottom: 640,
+          width: 700,
+          height: 640,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return originalGetBoundingClientRect.call(this);
+    };
+    try {
+      const { container } = render(
+        <TimetableExecutionView
+          data={SAMPLE_BOARD}
+          today={TODAY}
+          settings={{
+            version: 1,
+            updatedAt: 100,
+            intakeIssueId: null,
+            defaultActivityId: null,
+            startStatusId: null,
+            completeStatusId: null,
+            targetStatusIds: [1, 2],
+          }}
+          dailyState={{
+            version: 1,
+            date: TODAY,
+            updatedAt: 100,
+            slots: {},
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          }}
+          onBack={() => {}}
+          onOpenSettings={() => {}}
+          onPlaceOrMoveSlot={() => {}}
+          onResizeSlot={() => {}}
+          onRemoveSlot={() => {}}
+          onClearUnclosed={() => {}}
+        />,
+      );
+
+      const paneBarLeft = container.querySelector('.rk-timetable-pane-bar-left') as HTMLElement;
+      expect(paneBarLeft.style.width).toBe('480px');
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
+    }
   });
 });

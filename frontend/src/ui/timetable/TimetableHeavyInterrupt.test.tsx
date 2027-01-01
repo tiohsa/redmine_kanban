@@ -236,12 +236,10 @@ function Harness({ workTimerActive = false }: { workTimerActive?: boolean }) {
         onReturnFromHeavyInterrupt={timer.returnFromHeavyInterrupt}
         onBack={() => {}}
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenHelp={() => {}}
         onPlaceOrMoveSlot={dailyHook.placeOrMove}
         onResizeSlot={dailyHook.resize}
         onRemoveSlot={dailyHook.remove}
         onClearUnclosed={dailyHook.clearUnclosed}
-        onAddExtraIssue={dailyHook.addExtraIssue}
         onClearFeedback={timer.clearFeedback}
         onStartFocus={timer.startFocus}
         onStopTimer={timer.stopTimer}
@@ -350,8 +348,16 @@ describe('TimetableHeavyInterrupt', () => {
       issue: { id: 502, subject: '障害2', status_id: 2, tracker_id: 1, project: { id: 1, name: 'Demo' } },
     });
 
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
     renderHarness();
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: /割り込み起票/ }));
     fireEvent.click(screen.getByRole('menuitem', { name: '障害対応' }));
 
@@ -419,8 +425,16 @@ describe('TimetableHeavyInterrupt', () => {
     }));
     mockedPostJson.mockRejectedValueOnce(new HttpError(422, { ok: false, message: 'CF required' }));
 
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
     const view = renderHarness();
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: /割り込み起票/ }));
     fireEvent.click(screen.getByRole('menuitem', { name: '障害対応' }));
     fireEvent.keyDown(screen.getByLabelText('チケット件名を入力'), { key: 'Enter' });

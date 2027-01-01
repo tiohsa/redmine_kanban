@@ -1,13 +1,15 @@
 import {
   DEFAULT_SLOT_DURATION_MINUTES,
+  DEFAULT_TIMELINE_SNAP_MINUTES,
   MIN_SLOT_DURATION_MINUTES,
   TIMELINE_END_MINUTES,
-  TIMELINE_SNAP_MINUTES,
   TIMELINE_START_MINUTES,
 } from '../../model/timetable/defaults';
-import { snapToQuarterHour } from '../../model/timetable/domain';
+import { resolveLeftPaneWidth, snapToSlotStep } from '../../model/timetable/domain';
 import type { Rect } from '../board/canvasGeometry';
-import { PIXELS_PER_MINUTE, TIMELINE_MINUTES_SPAN } from './timetableCanvasLayout';
+import { PIXELS_PER_MINUTE, TIMELINE_MINUTES_SPAN, type TimetableHitTarget } from './timetableCanvasLayout';
+
+export type TimetableCursor = 'default' | 'pointer' | 'move' | 'col-resize' | 'ns-resize';
 
 export const DRAG_THRESHOLD_PX = 5;
 
@@ -25,6 +27,7 @@ export type TimetablePointerState =
     offset: { x: number; y: number };
     durationMinutes: number;
     previewStartMinutes: number | null;
+    previewRemoveOnLeftPane: boolean;
   }
   | {
     phase: 'resizing';
@@ -34,6 +37,14 @@ export type TimetablePointerState =
     startMinutes: number;
     initialDurationMinutes: number;
     previewDurationMinutes: number;
+  }
+  | {
+    phase: 'resizing_pane';
+    pointerId: number;
+    startX: number;
+    initialWidth: number;
+    previewWidth: number;
+    canvasWidth: number;
   };
 
 export type TimetablePointerAction =
@@ -41,7 +52,9 @@ export type TimetablePointerAction =
   | { kind: 'cancel' }
   | { kind: 'click'; issueId: number; source: TimetableDragSource }
   | { kind: 'place_or_move'; issueId: number; startMinutes: number; durationMinutes: number }
-  | { kind: 'resize'; issueId: number; durationMinutes: number };
+  | { kind: 'remove_slot'; issueId: number }
+  | { kind: 'resize'; issueId: number; durationMinutes: number }
+  | { kind: 'resize_pane'; width: number };
 
 export function createTimetablePointerState(): TimetablePointerState {
   return { phase: 'idle' };
@@ -65,6 +78,7 @@ export function startTimetableCardPress(params: {
     offset: { x: params.offset.x, y: params.offset.y },
     durationMinutes: params.durationMinutes ?? DEFAULT_SLOT_DURATION_MINUTES,
     previewStartMinutes: null,
+    previewRemoveOnLeftPane: false,
   };
 }
 
@@ -86,11 +100,29 @@ export function startTimetableResize(params: {
   };
 }
 
+export function startTimetablePaneResize(params: {
+  pointerId: number;
+  startX: number;
+  initialWidth: number;
+  canvasWidth: number;
+}): TimetablePointerState {
+  const clampedInitial = resolveLeftPaneWidth(params.initialWidth, 1, params.canvasWidth);
+  return {
+    phase: 'resizing_pane',
+    pointerId: params.pointerId,
+    startX: params.startX,
+    initialWidth: clampedInitial,
+    previewWidth: clampedInitial,
+    canvasWidth: params.canvasWidth,
+  };
+}
+
 function computeDropPreviewStartMinutes(
   point: { x: number; y: number },
   offsetY: number,
   dropzoneRect: Rect,
   rightScroll: number,
+  snapMinutes: number,
 ): number | null {
   if (dropzoneRect.width <= 0 || dropzoneRect.height <= 0) return null;
   const insideX = point.x >= dropzoneRect.x && point.x <= dropzoneRect.x + dropzoneRect.width;
@@ -98,15 +130,30 @@ function computeDropPreviewStartMinutes(
   const contentY = (point.y - offsetY) + rightScroll;
   const ratio = (contentY - dropzoneRect.y) / dropzoneRect.height;
   const rawMinutes = TIMELINE_START_MINUTES + ratio * TIMELINE_MINUTES_SPAN;
-  const snapped = snapToQuarterHour(rawMinutes);
-  const maxStart = TIMELINE_END_MINUTES - TIMELINE_SNAP_MINUTES;
+  const snapped = snapToSlotStep(rawMinutes, snapMinutes);
+  const maxStart = TIMELINE_END_MINUTES - MIN_SLOT_DURATION_MINUTES;
   return Math.max(TIMELINE_START_MINUTES, Math.min(maxStart, snapped));
 }
 
-function clampResizeDuration(rawDuration: number, startMinutes: number): number {
+function clampResizeDuration(rawDuration: number, startMinutes: number, snapMinutes: number): number {
   const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, TIMELINE_END_MINUTES - startMinutes);
-  const snapped = Math.round(rawDuration / TIMELINE_SNAP_MINUTES) * TIMELINE_SNAP_MINUTES;
+  const snapped = snapToSlotStep(rawDuration, snapMinutes);
   return Math.max(MIN_SLOT_DURATION_MINUTES, Math.min(maxDuration, snapped));
+}
+
+function isRemoveOnLeftPaneTarget(
+  source: TimetableDragSource,
+  point: { x: number; y: number },
+  leftPaneRect: Rect | null,
+): boolean {
+  if (source !== 'slot' || !leftPaneRect) return false;
+  if (leftPaneRect.width <= 0 || leftPaneRect.height <= 0) return false;
+  return (
+    point.x >= leftPaneRect.x
+    && point.x < leftPaneRect.x + leftPaneRect.width
+    && point.y >= leftPaneRect.y
+    && point.y <= leftPaneRect.y + leftPaneRect.height
+  );
 }
 
 export function advanceTimetablePointer(
@@ -114,14 +161,26 @@ export function advanceTimetablePointer(
   point: { x: number; y: number },
   dropzoneRect: Rect,
   rightScroll: number,
+  leftPaneRect: Rect | null = null,
+  snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
 ): TimetablePointerState {
   if (state.phase === 'idle') return state;
+
+  if (state.phase === 'resizing_pane') {
+    const rawWidth = state.initialWidth + (point.x - state.startX);
+    const previewWidth = resolveLeftPaneWidth(rawWidth, 1, state.canvasWidth);
+    return {
+      ...state,
+      previewWidth,
+    };
+  }
 
   if (state.phase === 'resizing') {
     const deltaMinutes = (point.y - state.startY) / PIXELS_PER_MINUTE;
     const previewDurationMinutes = clampResizeDuration(
       state.initialDurationMinutes + deltaMinutes,
       state.startMinutes,
+      snapMinutes,
     );
     return {
       ...state,
@@ -135,8 +194,11 @@ export function advanceTimetablePointer(
     ? 'dragging'
     : 'pressed';
 
-  const previewStartMinutes = nextPhase === 'dragging'
-    ? computeDropPreviewStartMinutes(point, state.offset.y, dropzoneRect, rightScroll)
+  const previewRemoveOnLeftPane = nextPhase === 'dragging'
+    ? isRemoveOnLeftPaneTarget(state.source, point, leftPaneRect)
+    : false;
+  const previewStartMinutes = nextPhase === 'dragging' && !previewRemoveOnLeftPane
+    ? computeDropPreviewStartMinutes(point, state.offset.y, dropzoneRect, rightScroll, snapMinutes)
     : null;
 
   return {
@@ -144,6 +206,7 @@ export function advanceTimetablePointer(
     phase: nextPhase,
     current: { x: point.x, y: point.y },
     previewStartMinutes,
+    previewRemoveOnLeftPane,
   };
 }
 
@@ -154,6 +217,15 @@ export function finishTimetablePointer(state: TimetablePointerState): {
   const nextState = createTimetablePointerState();
   if (state.phase === 'idle') {
     return { nextState, action: { kind: 'none' } };
+  }
+  if (state.phase === 'resizing_pane') {
+    return {
+      nextState,
+      action: {
+        kind: 'resize_pane',
+        width: state.previewWidth,
+      },
+    };
   }
   if (state.phase === 'resizing') {
     return {
@@ -175,6 +247,15 @@ export function finishTimetablePointer(state: TimetablePointerState): {
       },
     };
   }
+  if (state.previewRemoveOnLeftPane) {
+    return {
+      nextState,
+      action: {
+        kind: 'remove_slot',
+        issueId: state.issueId,
+      },
+    };
+  }
   if (state.previewStartMinutes === null) {
     return { nextState, action: { kind: 'cancel' } };
   }
@@ -192,4 +273,46 @@ export function finishTimetablePointer(state: TimetablePointerState): {
 export function cancelTimetablePointer(state: TimetablePointerState): TimetablePointerState {
   if (state.phase === 'idle') return state;
   return createTimetablePointerState();
+}
+
+export function getTimetableCursor(
+  phase: TimetablePointerState['phase'],
+  hitKind: TimetableHitTarget['kind'] = 'none',
+): TimetableCursor {
+  if (phase === 'resizing_pane') return 'col-resize';
+  if (phase === 'resizing') return 'ns-resize';
+  if (phase === 'dragging' || phase === 'pressed') return 'move';
+
+  switch (hitKind) {
+    case 'pane_divider':
+      return 'col-resize';
+    case 'slot_resize':
+      return 'ns-resize';
+    case 'left_card':
+    case 'slot_body':
+      return 'move';
+    case 'slot_play':
+    case 'slot_remove':
+    case 'left_subtask_toggle':
+    case 'left_card_subject':
+    case 'left_edit':
+    case 'left_delete':
+    case 'left_priority':
+    case 'left_date':
+    case 'left_progress':
+    case 'left_subtask_check':
+    case 'left_subtask_subject':
+    case 'left_subtask_progress':
+    case 'left_subtask_edit':
+    case 'left_subtask_delete':
+    case 'slot_subject':
+    case 'slot_edit':
+    case 'slot_priority':
+    case 'slot_date':
+    case 'slot_progress':
+      return 'pointer';
+    case 'none':
+    default:
+      return 'default';
+  }
 }

@@ -173,12 +173,10 @@ function Harness({ snapshotNow = Date.parse('2026-12-31T09:00:00Z') }: { snapsho
         onStartRolloverRecording={() => timer.startRolloverRecording(snapshotNow)}
         onBack={() => {}}
         onOpenSettings={() => {}}
-        onOpenHelp={() => {}}
         onPlaceOrMoveSlot={dailyHook.placeOrMove}
         onResizeSlot={dailyHook.resize}
         onRemoveSlot={dailyHook.remove}
         onClearUnclosed={dailyHook.clearUnclosed}
-        onAddExtraIssue={dailyHook.addExtraIssue}
         onClearFeedback={timer.clearFeedback}
         onStartFocus={timer.startFocus}
         onStopTimer={timer.stopTimer}

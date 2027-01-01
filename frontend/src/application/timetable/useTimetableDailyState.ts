@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { requestBrowserNotificationPermission } from '../../infrastructure/runtime/browserNotification';
 import { subscribeVisibilityReturn } from '../../infrastructure/runtime/visibility';
 import { useDeferredCommit } from '../runtime/useDeferredCommit';
 import {
@@ -8,9 +9,8 @@ import {
   timetableDailyStorageKey,
   writeTimetableDailyState,
 } from '../../infrastructure/storage/timetableStorage';
-import { DEFAULT_SLOT_DURATION_MINUTES } from '../../model/timetable/defaults';
+import { DEFAULT_SLOT_DURATION_MINUTES, DEFAULT_TIMELINE_SNAP_MINUTES } from '../../model/timetable/defaults';
 import {
-  addExtraIssueId,
   clearUnclosedSlots,
   needsRolloverConfirmation,
   parseTimetableDailyState,
@@ -27,6 +27,7 @@ type UseTimetableDailyStateOptions = {
   dataUrl: string;
   userId: number;
   today: string;
+  snapMinutes?: number;
 };
 
 type DailyStateSlot = {
@@ -52,6 +53,7 @@ export function useTimetableDailyState({
   dataUrl,
   userId,
   today,
+  snapMinutes = DEFAULT_TIMELINE_SNAP_MINUTES,
 }: UseTimetableDailyStateOptions) {
   const storageKey = useMemo(() => timetableDailyStorageKey(dataUrl, userId), [dataUrl, userId]);
   const syncSignature = `${storageKey}:${today}`;
@@ -169,16 +171,17 @@ export function useTimetableDailyState({
 
   const placeOrMove = useCallback(
     (issueId: number, startMinutes: number, durationMinutes: number = DEFAULT_SLOT_DURATION_MINUTES) => {
-      updateState((current, now) => placeOrMoveSlot(current, issueId, startMinutes, durationMinutes, now));
+      requestBrowserNotificationPermission();
+      updateState((current, now) => placeOrMoveSlot(current, issueId, startMinutes, durationMinutes, now, snapMinutes));
     },
-    [updateState],
+    [snapMinutes, updateState],
   );
 
   const resize = useCallback(
     (issueId: number, nextDurationMinutes: number) => {
-      updateState((current, now) => resizeSlot(current, issueId, nextDurationMinutes, now));
+      updateState((current, now) => resizeSlot(current, issueId, nextDurationMinutes, now, snapMinutes));
     },
-    [updateState],
+    [snapMinutes, updateState],
   );
 
   const remove = useCallback(
@@ -191,13 +194,6 @@ export function useTimetableDailyState({
   const clearUnclosed = useCallback(
     (closedIssueIds: ReadonlySet<number>) => {
       updateState((current, now) => clearUnclosedSlots(current, closedIssueIds, now));
-    },
-    [updateState],
-  );
-
-  const addExtraIssue = useCallback(
-    (issueId: number) => {
-      updateState((current, now) => addExtraIssueId(current, issueId, now));
     },
     [updateState],
   );
@@ -223,7 +219,6 @@ export function useTimetableDailyState({
     resize,
     remove,
     clearUnclosed,
-    addExtraIssue,
     prependExtraIssue,
   };
 }

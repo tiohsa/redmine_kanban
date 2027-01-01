@@ -1,10 +1,11 @@
-import type { BoardData, Issue } from '../../model/board/types';
+import type { BoardData, Issue, Subtask } from '../../model/board/types';
 import { flattenSubtasks } from '../../model/board/subtasksTree';
 import type { TrackerCatalog } from '../../model/issue/issue';
-import type { CardDisplayMode } from '../useKanbanPreferences';
+import type { CardDisplayMode, KanbanColorTheme } from '../useKanbanPreferences';
 import { roundedRect, type Rect } from './canvasGeometry';
-import { drawKanbanCard, getCardColor, type CanvasTheme } from './CanvasDrawing';
+import { calculateDueDateState, drawKanbanCard, getCardColor, type CanvasTheme } from './CanvasDrawing';
 import { truncateText } from './canvasText';
+import type { RectMap } from './HitTestIndex';
 import type { getMetrics } from './metrics';
 
 export type TimetableCardTimerMode = 'focus' | 'light_interruption' | 'heavy_interruption';
@@ -17,6 +18,10 @@ export type TimetableCardDrawOptions = {
   subtasksExpanded?: boolean;
   canMove?: boolean;
   labels?: Record<string, string>;
+  rectMap?: RectMap;
+  hover?: { kind: 'card_subject' | 'subtask_subject'; id: string } | null;
+  hoveredCardIssueId?: number | null;
+  hoveredSubtaskKey?: string | null;
 };
 
 export type TimetableCardHitRects = {
@@ -29,6 +34,14 @@ export type TimetableSlotCardOptions = {
   subject: string;
   trackerId?: number | null;
   trackerName?: string | null;
+  priorityName?: string | null;
+  priorityIndex?: number | null;
+  dueDate?: string | null;
+  doneRatio?: number | null;
+  canEdit?: boolean;
+  canEditDoneRatio?: boolean;
+  subjectHovered?: boolean;
+  labels?: Record<string, string>;
   timeRangeLabel: string;
   isOverlapping?: boolean;
   overlapLabel?: string;
@@ -40,6 +53,11 @@ export type TimetableSlotCardHitRects = {
   playButton: Rect | null;
   removeButton: Rect | null;
   resizeHandle: Rect | null;
+  subject: Rect | null;
+  editButton: Rect | null;
+  priorityBadge: Rect | null;
+  dateBadge: Rect | null;
+  progressBadge: Rect | null;
 };
 
 const EMPTY_CARD_HIT_RECTS: TimetableCardHitRects = {
@@ -51,7 +69,21 @@ const EMPTY_SLOT_HIT_RECTS: TimetableSlotCardHitRects = {
   playButton: null,
   removeButton: null,
   resizeHandle: null,
+  subject: null,
+  editButton: null,
+  priorityBadge: null,
+  dateBadge: null,
+  progressBadge: null,
 };
+
+function sanitizeSubtasksForTimetable(subtasks: Subtask[] | undefined): Subtask[] {
+  if (!subtasks || subtasks.length === 0) return [];
+  return subtasks.map((subtask) => ({
+    ...subtask,
+    can_log_time: false,
+    ...(subtask.subtasks ? { subtasks: sanitizeSubtasksForTimetable(subtask.subtasks) } : {}),
+  }));
+}
 
 const CARD_BORDER_RADIUS = 8;
 const CARD_FONT_FAMILY = "'DM Sans Variable', 'Noto Sans JP Variable', sans-serif";
@@ -61,10 +93,52 @@ const BADGE_HEIGHT = 18;
 const BADGE_PADDING_X = 6;
 const SUBTASK_TOGGLE_HEIGHT = 18;
 const SLOT_BORDER_RADIUS = 6;
-const SLOT_STRIP_WIDTH = 4;
+const SLOT_STRIP_WIDTH = 3;
 const SLOT_SECONDARY_ROW_MIN_HEIGHT = 40;
 const SLOT_BUTTON_SIZE = 18;
 const SLOT_INSET_X = 6;
+
+export type TimetableVisualPalette = {
+  timelineBg: string;
+  hourLine: string;
+  halfHourLine: string;
+  slotBg: string;
+  slotBorder: string;
+  slotShadowColor: string;
+  fixedBandBg: string;
+  fixedBandBorder: string;
+  fixedBandText: string;
+};
+
+export function resolveTimetableVisualPalette(
+  theme: CanvasTheme,
+  colorTheme?: KanbanColorTheme,
+): TimetableVisualPalette {
+  if (colorTheme === 'dark') {
+    return {
+      timelineBg: theme.bgMain,
+      hourLine: theme.border,
+      halfHourLine: '#1e293b',
+      slotBg: theme.surface,
+      slotBorder: theme.borderStrong,
+      slotShadowColor: theme.shadow,
+      fixedBandBg: '#162032',
+      fixedBandBorder: theme.border,
+      fixedBandText: theme.textSecondary,
+    };
+  }
+  return {
+    timelineBg: '#f8fafc',
+    hourLine: '#e2e8f0',
+    halfHourLine: '#f1f5f9',
+    slotBg: '#ffffff',
+    slotBorder: '#cbd5e1',
+    slotShadowColor: 'rgba(15, 23, 42, 0.08)',
+    fixedBandBg: '#f1f5f9',
+    fixedBandBorder: '#cbd5e1',
+    fixedBandText: '#64748b',
+  };
+}
 
 function drawPlayButton(
   ctx: CanvasRenderingContext2D,
@@ -170,9 +244,13 @@ export function drawTimetableCard(
 
   const subtaskRows = flattenSubtasks(issue.subtasks);
   const hasSubtasks = subtaskRows.length > 0;
-  const baseIssue = options?.subtasksExpanded === false && hasSubtasks
-    ? { ...issue, subtasks: [] }
-    : issue;
+  const baseIssue: Issue = {
+    ...issue,
+    can_log_time: false,
+    subtasks: options?.subtasksExpanded === false && hasSubtasks
+      ? []
+      : sanitizeSubtasksForTimetable(issue.subtasks),
+  };
 
   drawKanbanCard(
     ctx,
@@ -185,12 +263,12 @@ export function drawTimetableCard(
     options?.labels ?? data.labels,
     metrics,
     fontSize,
-    undefined,
-    undefined,
+    options?.rectMap,
+    options?.hover,
     false,
-    undefined,
-    undefined,
-    undefined,
+    options?.hoveredCardIssueId,
+    options?.hoveredSubtaskKey,
+    null,
     cardDisplayMode,
   );
 
@@ -248,6 +326,7 @@ export function drawTimetableCard(
 
 function resolveSlotBorderColor(
   theme: CanvasTheme,
+  palette: TimetableVisualPalette,
   timerMode: TimetableCardTimerMode | null,
   isOverlapping: boolean,
 ): { color: string; lineWidth: number } {
@@ -256,7 +335,7 @@ function resolveSlotBorderColor(
     return { color: theme.warn, lineWidth: 2 };
   }
   if (isOverlapping) return { color: theme.warn, lineWidth: 1.5 };
-  return { color: theme.border, lineWidth: 1 };
+  return { color: palette.slotBorder, lineWidth: 1 };
 }
 
 function drawSlotRemoveButton(
@@ -302,23 +381,34 @@ export function drawTimetableSlotCard(
   options: TimetableSlotCardOptions,
   theme: CanvasTheme,
   fontSize: number = 12,
+  colorTheme?: KanbanColorTheme,
 ): TimetableSlotCardHitRects {
   if (rect.width <= 0 || rect.height <= 0) {
     return { ...EMPTY_SLOT_HIT_RECTS };
   }
 
+  const palette = resolveTimetableVisualPalette(theme, colorTheme);
   const timerMode = options.activeTimerMode ?? null;
   const isOverlapping = Boolean(options.isOverlapping);
   const { color: borderColor, lineWidth: borderWidth } = resolveSlotBorderColor(
     theme,
+    palette,
     timerMode,
     isOverlapping,
   );
 
   ctx.save();
   roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, SLOT_BORDER_RADIUS);
-  ctx.fillStyle = theme.surface;
+  ctx.fillStyle = palette.slotBg;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 1;
+  ctx.shadowBlur = 3;
+  ctx.shadowColor = palette.slotShadowColor;
   ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
   ctx.clip();
 
   ctx.fillStyle = getCardColor(options.trackerId, theme);
@@ -338,6 +428,22 @@ export function drawTimetableSlotCard(
   };
   drawSlotRemoveButton(ctx, removeButton, theme);
   cursorRightX = removeButton.x - 4;
+
+  let editButton: Rect | null = null;
+  if (options.canEdit) {
+    const editX = cursorRightX - buttonSize;
+    if (editX >= rect.x + SLOT_STRIP_WIDTH + 52) {
+      editButton = { x: editX, y: topRowY, width: buttonSize, height: buttonSize };
+      ctx.save();
+      ctx.font = '15px "Material Symbols Outlined"';
+      ctx.fillStyle = theme.textSecondary;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.fillText('edit', editButton.x + editButton.width / 2, editButton.y + editButton.height / 2 + 0.5);
+      ctx.restore();
+      cursorRightX = editButton.x - 4;
+    }
+  }
 
   if (options.timeRangeLabel && cursorRightX > rect.x + 120) {
     ctx.font = `500 ${Math.max(9, fontSize - 3)}px ${CARD_FONT_FAMILY}`;
@@ -369,9 +475,32 @@ export function drawTimetableSlotCard(
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const titleText = truncateText(ctx, `#${options.issueId} ${options.subject}`, titleMaxWidth);
+  let subject: Rect | null = null;
   if (titleText) {
+    const renderedWidth = Math.min(titleMaxWidth, Math.ceil(ctx.measureText(titleText).width));
     ctx.fillText(titleText, titleX, topRowCenterY + 0.5);
+    if (options.subjectHovered) {
+      const underlineY = topRowCenterY + titleFontSize * 0.5 + 1;
+      ctx.save();
+      ctx.strokeStyle = theme.textPrimary;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(titleX, underlineY);
+      ctx.lineTo(titleX + renderedWidth, underlineY);
+      ctx.stroke();
+      ctx.restore();
+    }
+    subject = {
+      x: titleX,
+      y: topRowY,
+      width: Math.max(1, renderedWidth),
+      height: buttonSize,
+    };
   }
+
+  let priorityBadge: Rect | null = null;
+  let dateBadge: Rect | null = null;
+  let progressBadge: Rect | null = null;
 
   if (showSecondaryRow) {
     const metaY = rect.y + 30;
@@ -396,14 +525,75 @@ export function drawTimetableSlotCard(
       }
     }
 
-    if (options.trackerName) {
+    let metaX = titleX;
+    const drawSlotPill = (text: string, bg: string, fg: string): Rect | null => {
+      const remaining = metaRightX - metaX;
+      if (remaining < 24) return null;
+      ctx.save();
+      ctx.font = `600 10px ${CARD_FONT_FAMILY}`;
+      const label = truncateText(ctx, text, remaining - 10);
+      if (!label) {
+        ctx.restore();
+        return null;
+      }
+      const pillW = Math.min(remaining, Math.ceil(ctx.measureText(label).width) + 10);
+      const pillRect: Rect = { x: metaX, y: metaY - 8, width: pillW, height: 16 };
+      ctx.fillStyle = bg;
+      roundedRect(ctx, pillRect.x, pillRect.y, pillRect.width, pillRect.height, 4);
+      ctx.fill();
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, pillRect.x + 5, metaY + 0.5);
+      ctx.restore();
+      metaX += pillW + 4;
+      return pillRect;
+    };
+
+    if (options.priorityName) {
+      const paletteIndex = options.priorityIndex != null && options.priorityIndex >= 0
+        ? options.priorityIndex % theme.priorityPalette.length
+        : 1;
+      const colorEntry = theme.priorityPalette[paletteIndex]
+        ?? theme.priorityPalette[1]
+        ?? { bg: theme.badgeBg, fg: theme.badgeText };
+      const rectHit = drawSlotPill(options.priorityName, colorEntry.bg, colorEntry.fg);
+      if (rectHit && options.canEdit) priorityBadge = rectHit;
+    }
+
+    if (options.dueDate) {
+      const dueState = calculateDueDateState(options.dueDate);
+      let dueLabel = options.dueDate;
+      let bg = theme.badgeBg;
+      let fg = theme.textSecondary;
+      if (dueState === 'overdue') {
+        dueLabel = `!${options.dueDate}`;
+        bg = theme.badgeOverdueBg;
+        fg = theme.badgeOverdueColor;
+      } else if (dueState === 'near') {
+        bg = theme.badgeHighBg;
+        fg = theme.badgeHighColor;
+      }
+      const rectHit = drawSlotPill(dueLabel, bg, fg);
+      if (rectHit && options.canEdit) dateBadge = rectHit;
+    } else if (options.canEdit) {
+      const rectHit = drawSlotPill(options.labels?.due_date ?? 'Due', theme.badgeBg, theme.textSecondary);
+      if (rectHit) dateBadge = rectHit;
+    }
+
+    if ((options.doneRatio !== undefined && options.doneRatio !== null) || options.canEditDoneRatio) {
+      const rectHit = drawSlotPill(`${options.doneRatio ?? 0}%`, theme.badgeBg, theme.badgeText);
+      if (rectHit && options.canEdit && options.canEditDoneRatio) progressBadge = rectHit;
+    }
+
+    if (options.trackerName && metaRightX - metaX > 24) {
       ctx.font = `400 ${Math.max(10, fontSize - 3)}px ${CARD_FONT_FAMILY}`;
       ctx.fillStyle = theme.textSecondary;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      const trackerText = truncateText(ctx, options.trackerName, Math.max(0, metaRightX - titleX));
+      const trackerText = truncateText(ctx, options.trackerName, Math.max(0, metaRightX - metaX));
       if (trackerText) {
-        ctx.fillText(trackerText, titleX, metaY + 0.5);
+        ctx.fillText(trackerText, metaX, metaY + 0.5);
       }
     }
   }
@@ -426,5 +616,14 @@ export function drawTimetableSlotCard(
   ctx.stroke();
   ctx.restore();
 
-  return { playButton, removeButton, resizeHandle };
+  return {
+    playButton,
+    removeButton,
+    resizeHandle,
+    subject,
+    editButton,
+    priorityBadge,
+    dateBadge,
+    progressBadge,
+  };
 }

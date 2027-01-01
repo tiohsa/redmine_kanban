@@ -11,13 +11,29 @@ function createContextSpy() {
   const drawnTexts: string[] = [];
   const overlayTexts: string[] = [];
   const overlayCardFills: Array<{ topY: number; bottomY: number }> = [];
-  const dashedStrokeRects: Array<{ topY: number; bottomY: number }> = [];
+  const dashedStrokeRects: Array<{ leftX: number; rightX: number; topY: number; bottomY: number }> = [];
+  const dashedBorderRects: Array<{ leftX: number; rightX: number; topY: number; bottomY: number; strokeStyle: string }> = [];
+  const fillRectCalls: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    fillStyle: string;
+    globalAlpha: number;
+    shadowBlur: number;
+  }> = [];
+  const lineStrokes: Array<{ y: number; strokeStyle: string; dash: number[]; lineWidth: number }> = [];
+  const textFills: Array<{ text: string; fillStyle: string }> = [];
+  let pathMinX = Number.POSITIVE_INFINITY;
+  let pathMaxX = Number.NEGATIVE_INFINITY;
   let pathMinY = Number.POSITIVE_INFINITY;
   let pathMaxY = Number.NEGATIVE_INFINITY;
   let currentDash: number[] = [];
   const stateStack: Array<{ globalAlpha: number; dash: number[] }> = [];
 
-  const recordY = (y: number) => {
+  const recordPoint = (x: number, y: number) => {
+    if (x < pathMinX) pathMinX = x;
+    if (x > pathMaxX) pathMaxX = x;
     if (y < pathMinY) pathMinY = y;
     if (y > pathMaxY) pathMaxY = y;
   };
@@ -39,27 +55,49 @@ function createContextSpy() {
     clearRect: vi.fn(),
     clip: vi.fn(),
     beginPath: vi.fn(() => {
+      pathMinX = Number.POSITIVE_INFINITY;
+      pathMaxX = Number.NEGATIVE_INFINITY;
       pathMinY = Number.POSITIVE_INFINITY;
       pathMaxY = Number.NEGATIVE_INFINITY;
     }),
     closePath: vi.fn(),
-    moveTo: vi.fn((_x: number, y: number) => {
-      recordY(y);
+    moveTo: vi.fn((x: number, y: number) => {
+      recordPoint(x, y);
     }),
-    lineTo: vi.fn((_x: number, y: number) => {
-      recordY(y);
+    lineTo: vi.fn((x: number, y: number) => {
+      recordPoint(x, y);
     }),
-    quadraticCurveTo: vi.fn((_cpx: number, cpy: number, _x: number, y: number) => {
-      recordY(cpy);
-      recordY(y);
+    quadraticCurveTo: vi.fn((cpx: number, cpy: number, x: number, y: number) => {
+      recordPoint(cpx, cpy);
+      recordPoint(x, y);
     }),
     arc: vi.fn(),
-    rect: vi.fn((_x: number, y: number, _w: number, h: number) => {
-      recordY(y);
-      recordY(y + h);
+    rect: vi.fn((x: number, y: number, w: number, h: number) => {
+      recordPoint(x, y);
+      recordPoint(x + w, y + h);
     }),
-    fillRect: vi.fn(),
-    strokeRect: vi.fn(),
+    fillRect: vi.fn((x: number, y: number, width: number, height: number) => {
+      fillRectCalls.push({
+        x,
+        y,
+        width,
+        height,
+        fillStyle: String(ctx.fillStyle),
+        globalAlpha: ctx.globalAlpha,
+        shadowBlur: ctx.shadowBlur,
+      });
+    }),
+    strokeRect: vi.fn((x: number, y: number, width: number, height: number) => {
+      if (currentDash.length > 0 && width > 0 && height > 0) {
+        dashedBorderRects.push({
+          leftX: x,
+          rightX: x + width,
+          topY: y,
+          bottomY: y + height,
+          strokeStyle: String(ctx.strokeStyle),
+        });
+      }
+    }),
     setLineDash: vi.fn((segments: number[]) => {
       currentDash = segments;
     }),
@@ -69,12 +107,27 @@ function createContextSpy() {
       }
     }),
     stroke: vi.fn(() => {
-      if (currentDash.length > 0 && Number.isFinite(pathMinY) && Number.isFinite(pathMaxY)) {
-        dashedStrokeRects.push({ topY: pathMinY, bottomY: pathMaxY });
+      if (Number.isFinite(pathMinY) && Number.isFinite(pathMaxY)) {
+        if (pathMaxY === pathMinY && pathMaxX > pathMinX) {
+          lineStrokes.push({
+            y: pathMinY,
+            strokeStyle: String(ctx.strokeStyle),
+            dash: [...currentDash],
+            lineWidth: ctx.lineWidth,
+          });
+        } else if (currentDash.length > 0 && pathMaxY > pathMinY && pathMaxX > pathMinX) {
+          dashedStrokeRects.push({
+            leftX: pathMinX,
+            rightX: pathMaxX,
+            topY: pathMinY,
+            bottomY: pathMaxY,
+          });
+        }
       }
     }),
     fillText: vi.fn((text: string) => {
       drawnTexts.push(text);
+      textFills.push({ text, fillStyle: String(ctx.fillStyle) });
       if (ctx.globalAlpha === 0.9) {
         overlayTexts.push(text);
       }
@@ -97,6 +150,10 @@ function createContextSpy() {
     overlayTexts,
     overlayCardFills,
     dashedStrokeRects,
+    dashedBorderRects,
+    fillRectCalls,
+    lineStrokes,
+    textFills,
   };
 }
 
@@ -279,20 +336,21 @@ describe('TimetableCanvasBoard', () => {
     expect(spy.drawnTexts).toContain('No left issues');
   });
 
-  it('places a left card on the timeline via pointer drag with 15-minute snapping', () => {
-    const { props } = renderBoard();
+  it('places a left card on the timeline via pointer drag with configurable snap step', () => {
+    const { props } = renderBoard({ snapMinutes: 1 });
     const canvas = screen.getByTestId('timetable-canvas');
 
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 40, button: 0 });
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 80 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: 80 });
 
-    // Card 10 starts at y=10; grabbing at y=40 gives offset.y=30 -> card top at y=50 -> 565.3m -> 570.
-    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 570, 30);
+    // Card 10 starts at y=10; grabbing at y=40 gives offset.y=30 -> card top at y=50 -> 565.3m -> 565.
+    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 565, 30);
   });
 
   it('moves an existing slot and resizes from its bottom handle via pointer drag', () => {
     const { props } = renderBoard({
+      snapMinutes: 1,
       dailyState: makeDailyState({
         '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
       }),
@@ -300,11 +358,11 @@ describe('TimetableCanvasBoard', () => {
     const canvas = screen.getByTestId('timetable-canvas');
 
     // Slot 10 (600–660) renders at y=102..192, resize handle y=184..192.
-    // Grabbing at y=130 gives offset.y=28 -> drop at y=147 puts slot top at 119 -> 611.3m -> 615.
+    // Grabbing at y=130 gives offset.y=28 -> drop at y=147 puts slot top at 119 -> 611.3m -> 611.
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 460, clientY: 130, button: 0 });
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 460, clientY: 147 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 460, clientY: 147 });
-    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 615, 60);
+    expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 611, 60);
 
     fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 460, clientY: 188, button: 0 });
     fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 460, clientY: 233 });
@@ -312,21 +370,29 @@ describe('TimetableCanvasBoard', () => {
     expect(props.onResizeSlot).toHaveBeenCalledWith(10, 90);
   });
 
-  it('dispatches play, remove, and subtask toggle clicks without placing slots', () => {
+  it('dispatches slot play, remove, and left subtask toggle clicks without starting focus from left pane or placing slots', () => {
     const { props } = renderBoard({
       dailyState: makeDailyState({
         '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
       }),
     });
     const canvas = screen.getByTestId('timetable-canvas');
+    const playCalls = vi.mocked(spy.ctx.fillText).mock.calls.filter(([text]) => text === '▶');
+    expect(playCalls).toHaveLength(1);
+    const [, slotPlayX, slotPlayY] = playCalls[0] as [string, number, number];
 
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 293, clientY: 26, button: 0 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 293, clientY: 26 });
+    expect(props.onStartFocus).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(canvas, { pointerId: 4, clientX: slotPlayX, clientY: slotPlayY, button: 0 });
+    fireEvent.pointerUp(canvas, { pointerId: 4, clientX: slotPlayX, clientY: slotPlayY });
     fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 30, clientY: 96, button: 0 });
     fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 30, clientY: 96 });
     fireEvent.pointerDown(canvas, { pointerId: 3, clientX: 933, clientY: 115, button: 0 });
     fireEvent.pointerUp(canvas, { pointerId: 3, clientX: 933, clientY: 115 });
 
+    expect(props.onStartFocus).toHaveBeenCalledTimes(1);
     expect(props.onStartFocus).toHaveBeenCalledWith(10);
     expect(props.onToggleSubtasks).toHaveBeenCalledWith(10);
     expect(props.onRemoveSlot).toHaveBeenCalledWith(10);
@@ -448,10 +514,11 @@ describe('TimetableCanvasBoard', () => {
     }
   });
 
-  it('draws full drag overlay card with unrecorded badge and expanded subtasks in standard mode and aligns dashed preview to card top', () => {
+  it('slides a post-drop-sized timeline slot card snapped on the timeline without a dashed preview box', () => {
     const raf = installRafQueue();
     try {
       const { props } = renderBoard({
+        snapMinutes: 1,
         dailyState: {
           ...makeDailyState(),
           dailyLogs: { '10': { unrecordedSeconds: 600, recordedSeconds: 0, extensionCount: 0 } },
@@ -461,56 +528,399 @@ describe('TimetableCanvasBoard', () => {
       });
       const canvas = screen.getByTestId('timetable-canvas');
 
+      spy.drawnTexts.length = 0;
       spy.overlayTexts.length = 0;
       spy.overlayCardFills.length = 0;
       spy.dashedStrokeRects.length = 0;
 
       // Card 10 starts at y=10; grabbing at y=80 gives offset.y=70.
-      // Moving to y=160 puts card top at 90 -> (90 - 12)/1.5 = 52m -> snapped 585 (09:45, y=79.5).
+      // Moving to y=160 puts card top at 90 -> (90 - 12)/1.5 = 52m -> snapped 592 (09:52, y=90).
       fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
       fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 160 });
       raf.flush();
 
-      expect(spy.overlayTexts).toContain('Unrecorded 10m');
-      expect(spy.overlayTexts.some((t) => t.includes('Alpha Child'))).toBe(true);
-      const overlayHeight = spy.overlayCardFills[0].bottomY - spy.overlayCardFills[0].topY;
-      expect(overlayHeight).toBeGreaterThan(90);
-      expect(spy.dashedStrokeRects[0].topY).toBe(79.5);
+      expect(spy.dashedStrokeRects).toHaveLength(0);
+      expect(spy.overlayTexts.some((t) => t.startsWith('09:52–10:22'))).toBe(true);
+      expect(spy.overlayCardFills[0].topY).toBe(90);
+      expect(spy.overlayCardFills[0].bottomY - spy.overlayCardFills[0].topY).toBe(45);
 
       fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: 160 });
-      expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 585, 30);
+      expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 592, 30);
     } finally {
       raf.restore();
     }
   });
 
-  it('draws compact drag overlay card in single_line mode matching display mode height and content', () => {
+  it('hides the original stationary slot while sliding an existing slot card to its snapped target', () => {
+    const raf = installRafQueue();
+    try {
+      const { props } = renderBoard({
+        snapMinutes: 1,
+        dailyState: makeDailyState({
+          '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+        }),
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      spy.drawnTexts.length = 0;
+      spy.overlayTexts.length = 0;
+      spy.overlayCardFills.length = 0;
+      spy.dashedStrokeRects.length = 0;
+
+      // Slot 10 (600–660) renders at y=102..192; grabbing at y=130 gives offset.y=28.
+      // Moving to y=147 puts slot top at 119 -> (119 - 12)/1.5 = 71.3m -> snapped 611 (10:11, y=118.5).
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 460, clientY: 130, button: 0 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 460, clientY: 147 });
+      raf.flush();
+
+      expect(spy.dashedStrokeRects).toHaveLength(0);
+      expect(spy.drawnTexts.some((t) => t.startsWith('10:00–11:00'))).toBe(false);
+      expect(spy.overlayTexts.some((t) => t.startsWith('10:11–11:11'))).toBe(true);
+      expect(spy.overlayCardFills[0].bottomY - spy.overlayCardFills[0].topY).toBe(90);
+
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 460, clientY: 147 });
+      expect(props.onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 611, 60);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('draws a post-drop slot-sized floating card while dragging outside the timeline', () => {
     const raf = installRafQueue();
     try {
       renderBoard({
-        dailyState: {
-          ...makeDailyState(),
-          dailyLogs: { '10': { unrecordedSeconds: 600, recordedSeconds: 0, extensionCount: 0 } },
-        },
+        dailyState: makeDailyState(),
         expandedIssueIds: new Set([10]),
-        cardDisplayMode: 'single_line',
+        cardDisplayMode: 'standard',
       });
       const canvas = screen.getByTestId('timetable-canvas');
 
       spy.overlayTexts.length = 0;
       spy.overlayCardFills.length = 0;
 
+      // Staying within left pane (x=140) keeps previewStartMinutes null.
       fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 20, button: 0 });
-      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 120 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 140, clientY: 120 });
       raf.flush();
 
       expect(spy.overlayTexts.some((t) => t.includes('Alpha'))).toBe(true);
-      expect(spy.overlayTexts).toContain('Unrecorded 10m');
-      expect(spy.overlayTexts.some((t) => t.includes('Alpha Child'))).toBe(false);
-      const overlayHeight = spy.overlayCardFills[0].bottomY - spy.overlayCardFills[0].topY;
-      expect(overlayHeight).toBeLessThan(50);
+      expect(spy.overlayCardFills[0].bottomY - spy.overlayCardFills[0].topY).toBe(45);
     } finally {
       raf.restore();
     }
+  });
+
+  it('highlights the left pane and removes a placed slot when dragged onto the left pane', () => {
+    const raf = installRafQueue();
+    try {
+      const { props } = renderBoard({
+        dailyState: makeDailyState({
+          '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+        }),
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+      spy.dashedStrokeRects.length = 0;
+
+      // Slot 10 (600–660) renders at y=102..192 in the right pane.
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 460, clientY: 130, button: 0 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 120, clientY: 160 });
+      raf.flush();
+
+      expect(spy.dashedStrokeRects).toHaveLength(1);
+      expect(spy.dashedStrokeRects[0].leftX).toBeLessThan(320);
+      expect(spy.dashedStrokeRects[0].rightX).toBeLessThanOrEqual(320);
+
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 120, clientY: 160 });
+      expect(props.onRemoveSlot).toHaveBeenCalledWith(10);
+      expect(props.onPlaceOrMoveSlot).not.toHaveBeenCalled();
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('removes a placed slot dropped onto an empty or scrolled left pane', () => {
+    const { props } = renderBoard({
+      leftIssues: [],
+      dailyState: makeDailyState({
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+      }),
+    });
+    const canvas = screen.getByTestId('timetable-canvas');
+
+    fireEvent.wheel(canvas, { clientX: 120, clientY: 100, deltaY: 120 });
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 460, clientY: 130, button: 0 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 100, clientY: 200 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 100, clientY: 200 });
+
+    expect(props.onRemoveSlot).toHaveBeenCalledWith(10);
+    expect(props.onPlaceOrMoveSlot).not.toHaveBeenCalled();
+  });
+
+  it('does not highlight or remove a slot when dragging a left-pane card onto the left pane', () => {
+    const raf = installRafQueue();
+    try {
+      const { props } = renderBoard({
+        dailyState: makeDailyState({
+          '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+        }),
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+      spy.dashedStrokeRects.length = 0;
+
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 40, button: 0 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 150, clientY: 180 });
+      raf.flush();
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 150, clientY: 180 });
+
+      expect(spy.dashedStrokeRects).toHaveLength(0);
+      expect(props.onRemoveSlot).not.toHaveBeenCalled();
+      expect(props.onPlaceOrMoveSlot).not.toHaveBeenCalled();
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('cancels slot removal on Escape, pointercancel, lostpointercapture, or hour-rail release', () => {
+    const { props } = renderBoard({
+      dailyState: makeDailyState({
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+      }),
+    });
+    const canvas = screen.getByTestId('timetable-canvas');
+
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 460, clientY: 130, button: 0 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 120, clientY: 160 });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 120, clientY: 160 });
+
+    fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 460, clientY: 130, button: 0 });
+    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 120, clientY: 160 });
+    fireEvent.pointerCancel(canvas, { pointerId: 2 });
+
+    fireEvent.pointerDown(canvas, { pointerId: 3, clientX: 460, clientY: 130, button: 0 });
+    fireEvent.pointerMove(canvas, { pointerId: 3, clientX: 120, clientY: 160 });
+    fireEvent.lostPointerCapture(canvas, { pointerId: 3 });
+
+    fireEvent.pointerDown(canvas, { pointerId: 4, clientX: 460, clientY: 130, button: 0 });
+    fireEvent.pointerMove(canvas, { pointerId: 4, clientX: 340, clientY: 160 });
+    fireEvent.pointerUp(canvas, { pointerId: 4, clientX: 340, clientY: 160 });
+
+    expect(canvas.style.cursor).toBe('default');
+    expect(props.onRemoveSlot).not.toHaveBeenCalled();
+    expect(props.onPlaceOrMoveSlot).not.toHaveBeenCalled();
+  });
+
+  it('dispatches edit, delete, view, inline popup, and subtask actions while respecting permissions and busyIssueIds', () => {
+    const onView = vi.fn();
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
+    const onPriorityClick = vi.fn();
+    const onDateClick = vi.fn();
+    const onProgressClick = vi.fn();
+    const onSubtaskToggle = vi.fn();
+
+    const parentEntity = makeEntity(10, 'Alpha', {
+      priority_id: 2,
+      priority_name: 'Normal',
+      due_date: '2027-01-15',
+      done_ratio: 40,
+      can_log_time: true,
+      permissions: { can_move: true, can_edit: true, can_delete: true, can_edit_done_ratio: true },
+    });
+    const childEntity = makeEntity(11, 'Alpha Child', {
+      parent_id: 10,
+      permissions: { can_move: true, can_edit: true, can_delete: true, can_edit_done_ratio: true },
+    });
+    const dataWithPerms = makeBoardData([parentEntity, childEntity], [10], { '10': [11] });
+
+    const { props } = renderBoard({
+      data: dataWithPerms,
+      leftIssues: [parentEntity],
+      dailyState: makeDailyState({
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+      }),
+      expandedIssueIds: new Set([10]),
+      onView,
+      onEdit,
+      onDelete,
+      onPriorityClick,
+      onDateClick,
+      onProgressClick,
+      onSubtaskToggle,
+    });
+
+    const leftCard = screen.getByTestId('timetable-left-card-10');
+    fireEvent.click(leftCard.querySelector('button[aria-label="View #10"]')!);
+    fireEvent.click(leftCard.querySelector('button[aria-label="Priority #10"]')!);
+    fireEvent.click(leftCard.querySelector('button[aria-label="Due date #10"]')!);
+    fireEvent.click(leftCard.querySelector('button[aria-label="Done ratio #10"]')!);
+    fireEvent.click(leftCard.querySelector('button[aria-label="Edit #10"]')!);
+    fireEvent.click(leftCard.querySelector('button[aria-label="Delete #10"]')!);
+    fireEvent.click(leftCard.querySelector('button[aria-label="Toggle subtask #11"]')!);
+
+    expect(onView).toHaveBeenCalledWith(10);
+    expect(onPriorityClick).toHaveBeenCalledWith(10, 2, expect.any(Number), expect.any(Number), expect.any(HTMLElement));
+    expect(onDateClick).toHaveBeenCalledWith(10, '2027-01-15', expect.any(Number), expect.any(Number), expect.any(HTMLElement));
+    expect(onProgressClick).toHaveBeenCalledWith(10, 40, expect.any(Number), expect.any(Number), expect.any(HTMLElement));
+    expect(onEdit).toHaveBeenCalledWith(10);
+    expect(onDelete).toHaveBeenCalledWith(10);
+    expect(onSubtaskToggle).toHaveBeenCalledWith(11, false);
+    expect(props.onPlaceOrMoveSlot).not.toHaveBeenCalled();
+
+    const slot = screen.getByTestId('timetable-slot-10');
+    expect(slot.querySelector('button[aria-label="Delete slot #10"]')).toBeNull();
+    fireEvent.click(slot.querySelector('button[aria-label="View slot #10"]')!);
+    fireEvent.click(slot.querySelector('button[aria-label="Edit slot #10"]')!);
+    fireEvent.click(slot.querySelector('button[aria-label="Priority slot #10"]')!);
+    fireEvent.click(slot.querySelector('button[aria-label="Due date slot #10"]')!);
+    fireEvent.click(slot.querySelector('button[aria-label="Done ratio slot #10"]')!);
+    expect(onView).toHaveBeenCalledTimes(2);
+    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onPriorityClick).toHaveBeenCalledTimes(2);
+    expect(onDateClick).toHaveBeenCalledTimes(2);
+    expect(onProgressClick).toHaveBeenCalledTimes(2);
+    expect(props.onRemoveSlot).not.toHaveBeenCalled();
+
+    cleanup();
+    onEdit.mockClear();
+    onDelete.mockClear();
+    renderBoard({
+      data: dataWithPerms,
+      leftIssues: [parentEntity],
+      dailyState: makeDailyState({
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+      }),
+      busyIssueIds: new Set([10]),
+      onEdit,
+      onDelete,
+    });
+    const busyLeft = screen.getByTestId('timetable-left-card-10');
+    expect((busyLeft.querySelector('button[aria-label="Edit #10"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((busyLeft.querySelector('button[aria-label="Delete #10"]') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(busyLeft.querySelector('button[aria-label="Edit #10"]')!);
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('hides edit and delete actions when permissions are denied', () => {
+    const readOnlyParent = makeEntity(10, 'Alpha', {
+      permissions: { can_move: true, can_edit: false, can_delete: false, can_edit_done_ratio: false },
+    });
+    const readOnlyData = makeBoardData([readOnlyParent], [10]);
+
+    renderBoard({
+      data: readOnlyData,
+      leftIssues: [readOnlyParent],
+      dailyState: makeDailyState({
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+      }),
+      onEdit: vi.fn(),
+      onDelete: vi.fn(),
+      onPriorityClick: vi.fn(),
+      onDateClick: vi.fn(),
+      onProgressClick: vi.fn(),
+    });
+
+    const leftCard = screen.getByTestId('timetable-left-card-10');
+    expect(leftCard.querySelector('button[aria-label="Edit #10"]')).toBeNull();
+    expect(leftCard.querySelector('button[aria-label="Delete #10"]')).toBeNull();
+    expect(leftCard.querySelector('button[aria-label="Priority #10"]')).toBeNull();
+    expect(leftCard.querySelector('button[aria-label="Due date #10"]')).toBeNull();
+    expect(leftCard.querySelector('button[aria-label="Done ratio #10"]')).toBeNull();
+
+    const slot = screen.getByTestId('timetable-slot-10');
+    expect(slot.querySelector('button[aria-label="Edit slot #10"]')).toBeNull();
+    expect(slot.querySelector('button[aria-label="Delete slot #10"]')).toBeNull();
+  });
+
+  it('uses Kanban-aligned hover and drag cursors and resets to default on pointerleave', () => {
+    renderBoard({
+      dailyState: makeDailyState({
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+      }),
+    });
+    const canvas = screen.getByTestId('timetable-canvas');
+
+    fireEvent.pointerMove(canvas, { clientX: 80, clientY: 60 });
+    expect(canvas.style.cursor).toBe('move');
+
+    fireEvent.pointerMove(canvas, { clientX: 60, clientY: 22 });
+    expect(canvas.style.cursor).toBe('pointer');
+
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 60, button: 0 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 120, clientY: 120 });
+    expect(canvas.style.cursor).toBe('move');
+
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 120, clientY: 120 });
+    fireEvent.pointerLeave(canvas);
+    expect(canvas.style.cursor).toBe('default');
+  });
+
+  it('re-synchronizes cursor after pointerup over a card and after wheel scroll without pointermove', () => {
+    const raf = installRafQueue();
+    try {
+      const manyIssues = Array.from({ length: 12 }, (_, index) => (
+        makeEntity((index + 1) * 10, `Issue ${index + 1}`)
+      ));
+      renderBoard({
+        data: makeBoardData(manyIssues, manyIssues.map((item) => item.id)),
+        leftIssues: manyIssues,
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      // Click without dragging on card 10 body -> cursor stays 'move'
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 60, button: 0 });
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 80, clientY: 60 });
+      expect(canvas.style.cursor).toBe('move');
+
+      // Hover top empty gap (above card 10 at y=10) then scroll down so card 10 slides under pointer
+      fireEvent.pointerMove(canvas, { clientX: 80, clientY: 6 });
+      expect(canvas.style.cursor).toBe('default');
+      fireEvent.wheel(canvas, { clientX: 80, clientY: 6, deltaY: 50 });
+      raf.flush();
+      expect(canvas.style.cursor).toBe('move');
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('draws light-theme timeline background, solid 1h gridlines, and dashed 30m gridlines', () => {
+    renderBoard({ colorTheme: 'light', fixedBands: [] });
+
+    const bgFill = spy.fillRectCalls.find((call) => call.x >= 320 && call.width > 200 && call.height > 200);
+    expect(bgFill?.fillStyle).toBe('#f8fafc');
+    expect(spy.lineStrokes.filter((line) => line.strokeStyle === '#e2e8f0' && line.dash.length === 0)).toHaveLength(10);
+    expect(spy.lineStrokes.filter((line) => line.strokeStyle === '#f1f5f9' && line.dash.length > 0)).toHaveLength(9);
+  });
+
+  it('draws both neutral and break fixed bands with recessed background, dashed border, no shadow, and #64748b text', () => {
+    renderBoard({
+      colorTheme: 'light',
+      fixedBands: [
+        { id: 'triage', startMinutes: 540, endMinutes: 585, label: 'Triage', tone: 'neutral' },
+        { id: 'lunch', startMinutes: 720, endMinutes: 780, label: 'Lunch', tone: 'break' },
+      ],
+    });
+
+    const bandFills = spy.fillRectCalls.filter((call) => call.fillStyle === '#f1f5f9' && call.x >= 320);
+    expect(bandFills).toHaveLength(2);
+    expect(bandFills.every((call) => call.shadowBlur === 0 && call.globalAlpha === 1)).toBe(true);
+    expect(spy.dashedBorderRects.filter((rect) => rect.strokeStyle === '#cbd5e1')).toHaveLength(2);
+    expect(spy.textFills).toContainEqual({ text: '09:00–09:45 Triage', fillStyle: '#64748b' });
+    expect(spy.textFills).toContainEqual({ text: '12:00–13:00 Lunch', fillStyle: '#64748b' });
+  });
+
+  it('falls back to dark palette colors when colorTheme is dark', () => {
+    renderBoard({
+      colorTheme: 'dark',
+      fixedBands: [
+        { id: 'triage', startMinutes: 540, endMinutes: 585, label: 'Triage', tone: 'neutral' },
+      ],
+    });
+
+    const bgFill = spy.fillRectCalls.find((call) => call.x >= 320 && call.width > 200 && call.height > 200);
+    expect(bgFill?.fillStyle).not.toBe('#f8fafc');
+    expect(spy.fillRectCalls.some((call) => call.fillStyle === '#f1f5f9' && call.x >= 320)).toBe(false);
+    expect(spy.lineStrokes.some((line) => line.strokeStyle === '#f1f5f9')).toBe(false);
   });
 });

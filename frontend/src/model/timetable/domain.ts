@@ -1,10 +1,17 @@
 import {
+  DEFAULT_LEFT_PANE_WIDTH_DOUBLE,
+  DEFAULT_LEFT_PANE_WIDTH_SINGLE,
   DEFAULT_SLOT_DURATION_MINUTES,
+  DEFAULT_TIMELINE_SNAP_MINUTES,
+  MAX_LEFT_PANE_WIDTH,
   MAX_TARGET_STATUSES,
+  MIN_LEFT_PANE_WIDTH,
   MIN_SLOT_DURATION_MINUTES,
   MIN_TARGET_STATUSES,
+  MIN_TIMELINE_PANE_WIDTH,
   TIMELINE_END_MINUTES,
   TIMELINE_SNAP_MINUTES,
+  TIMELINE_SNAP_OPTIONS,
   TIMELINE_START_MINUTES,
   createDefaultTimetableSettings,
   createEmptyTimetableDailyState,
@@ -19,6 +26,7 @@ import {
   type TimetableDailyState,
   type TimetableSettings,
   type TimetableSlot,
+  type TimetableSnapMinutes,
   type TimetableStatusOption,
   type TimetableTimerMode,
   type TimetableTimerState,
@@ -73,18 +81,38 @@ export function snapToQuarterHour(minutes: number): number {
   return Math.round(minutes / TIMELINE_SNAP_MINUTES) * TIMELINE_SNAP_MINUTES;
 }
 
+export function parseSnapMinutes(value: unknown): TimetableSnapMinutes | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return undefined;
+  return (TIMELINE_SNAP_OPTIONS as readonly number[]).includes(value)
+    ? (value as TimetableSnapMinutes)
+    : undefined;
+}
+
+export function resolveSnapMinutes(snapMinutes: number | undefined): TimetableSnapMinutes {
+  return parseSnapMinutes(snapMinutes) ?? DEFAULT_TIMELINE_SNAP_MINUTES;
+}
+
+export function snapToSlotStep(
+  minutes: number,
+  snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
+): number {
+  const step = resolveSnapMinutes(snapMinutes);
+  return Math.round(minutes / step) * step;
+}
+
 export function placeOrMoveSlot(
   state: TimetableDailyState,
   issueId: number,
   startMinutes: number,
   durationMinutes: number,
   now: number,
+  snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
 ): TimetableDailyState {
   const maxStart = TIMELINE_END_MINUTES - MIN_SLOT_DURATION_MINUTES;
-  const clampedStart = clamp(snapToQuarterHour(startMinutes), TIMELINE_START_MINUTES, maxStart);
+  const clampedStart = clamp(snapToSlotStep(startMinutes, snapMinutes), TIMELINE_START_MINUTES, maxStart);
   const rawDuration = Number.isFinite(durationMinutes) ? durationMinutes : DEFAULT_SLOT_DURATION_MINUTES;
   const maxDuration = TIMELINE_END_MINUTES - clampedStart;
-  const clampedDuration = clamp(snapToQuarterHour(rawDuration), MIN_SLOT_DURATION_MINUTES, maxDuration);
+  const clampedDuration = clamp(snapToSlotStep(rawDuration, snapMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
 
   return {
     ...state,
@@ -105,13 +133,14 @@ export function resizeSlot(
   issueId: number,
   nextDurationMinutes: number,
   now: number,
+  snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
 ): TimetableDailyState {
   const key = String(issueId);
   const existing = state.slots[key];
   if (!existing) return state;
 
   const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, TIMELINE_END_MINUTES - existing.startMinutes);
-  const clampedDuration = clamp(snapToQuarterHour(nextDurationMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
+  const clampedDuration = clamp(snapToSlotStep(nextDurationMinutes, snapMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
   if (clampedDuration === existing.durationMinutes) return state;
 
   return {
@@ -169,22 +198,6 @@ export function clearUnclosedSlots(
     ...state,
     updatedAt: now,
     slots: nextSlots,
-  };
-}
-
-export function addExtraIssueId(
-  state: TimetableDailyState,
-  issueId: number,
-  now: number,
-): TimetableDailyState {
-  if (!isPositiveInt(issueId)) return state;
-  const current = state.extraIssueIds ?? [];
-  if (current.includes(issueId)) return state;
-
-  return {
-    ...state,
-    updatedAt: now,
-    extraIssueIds: [...current, issueId],
   };
 }
 
@@ -367,6 +380,71 @@ function parseFixedBands(value: unknown): FixedBand[] | undefined {
   ));
 }
 
+export function parseLeftPaneWidth(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.round(clamp(value, MIN_LEFT_PANE_WIDTH, MAX_LEFT_PANE_WIDTH));
+}
+
+export function resolveLeftPaneWidth(
+  configuredWidth: number | undefined,
+  columnCount: number,
+  canvasWidth?: number,
+): number {
+  const base = configuredWidth !== undefined && Number.isFinite(configuredWidth) && configuredWidth > 0
+    ? clamp(Math.round(configuredWidth), MIN_LEFT_PANE_WIDTH, MAX_LEFT_PANE_WIDTH)
+    : (columnCount >= 2 ? DEFAULT_LEFT_PANE_WIDTH_DOUBLE : DEFAULT_LEFT_PANE_WIDTH_SINGLE);
+
+  if (canvasWidth !== undefined && Number.isFinite(canvasWidth) && canvasWidth > 0) {
+    if (canvasWidth >= MIN_LEFT_PANE_WIDTH + MIN_TIMELINE_PANE_WIDTH) {
+      return clamp(base, MIN_LEFT_PANE_WIDTH, Math.floor(canvasWidth - MIN_TIMELINE_PANE_WIDTH));
+    }
+    return Math.max(1, Math.min(base, Math.floor(canvasWidth * 0.5)));
+  }
+
+  return base;
+}
+
+export function resolveOrderedTargetStatusIds(
+  targetStatusIds: number[],
+  boardColumns: ReadonlyArray<{ id: number }>,
+): number[] {
+  const orderIndex = new Map<number, number>();
+  boardColumns.forEach((col, index) => {
+    if (!orderIndex.has(col.id)) orderIndex.set(col.id, index);
+  });
+
+  const unique: number[] = [];
+  for (const id of targetStatusIds) {
+    if (!unique.includes(id)) unique.push(id);
+  }
+
+  return unique.sort((a, b) => {
+    const aIdx = orderIndex.get(a);
+    const bIdx = orderIndex.get(b);
+    if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
+    if (aIdx !== undefined) return -1;
+    if (bIdx !== undefined) return 1;
+    return 0;
+  });
+}
+
+export function assignExtraIssueColumnIndex(
+  issueStatusId: number,
+  orderedTargetStatusIds: number[],
+  boardColumns: ReadonlyArray<{ id: number }>,
+): number {
+  if (orderedTargetStatusIds.length <= 1) return 0;
+  if (issueStatusId === orderedTargetStatusIds[0]) return 0;
+  if (issueStatusId === orderedTargetStatusIds[1]) return 1;
+
+  const issueIdx = boardColumns.findIndex((col) => col.id === issueStatusId);
+  const col1Idx = boardColumns.findIndex((col) => col.id === orderedTargetStatusIds[1]);
+  if (issueIdx !== -1 && col1Idx !== -1 && issueIdx >= col1Idx) {
+    return 1;
+  }
+  return 0;
+}
+
 export function parseTimetableSettings(
   raw: string | null,
   statuses: TimetableStatusOption[],
@@ -387,6 +465,8 @@ export function parseTimetableSettings(
 
   const heavyInterruptTemplates = parseHeavyInterruptTemplates(parsed.heavyInterruptTemplates);
   const fixedBands = parseFixedBands(parsed.fixedBands);
+  const leftPaneWidth = parseLeftPaneWidth(parsed.leftPaneWidth);
+  const snapMinutes = parseSnapMinutes(parsed.snapMinutes);
 
   return {
     version: TIMETABLE_SCHEMA_VERSION,
@@ -396,6 +476,8 @@ export function parseTimetableSettings(
     startStatusId: isPositiveInt(parsed.startStatusId) ? parsed.startStatusId : null,
     completeStatusId: isPositiveInt(parsed.completeStatusId) ? parsed.completeStatusId : null,
     targetStatusIds: normalizeTargetStatusIds(parsed.targetStatusIds, statuses),
+    ...(leftPaneWidth !== undefined ? { leftPaneWidth } : {}),
+    ...(snapMinutes !== undefined ? { snapMinutes } : {}),
     ...(heavyInterruptTemplates ? { heavyInterruptTemplates } : {}),
     ...(fixedBands !== undefined ? { fixedBands } : {}),
   };

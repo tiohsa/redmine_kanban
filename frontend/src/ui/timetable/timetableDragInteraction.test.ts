@@ -12,7 +12,9 @@ import {
   cancelTimetablePointer,
   createTimetablePointerState,
   finishTimetablePointer,
+  getTimetableCursor,
   startTimetableCardPress,
+  startTimetablePaneResize,
   startTimetableResize,
 } from './timetableDragInteraction';
 
@@ -76,12 +78,18 @@ describe('timetableCanvasLayout', () => {
     };
 
     const scrolledPlay = hitTestTimetableCanvas({ x: 290, y: 65 }, hitSnapshot, { left: 50, right: 0 });
+    const dividerHit = hitTestTimetableCanvas({ x: LEFT_PANE_WIDTH + 2, y: 120 }, hitSnapshot, { left: 0, right: 0 });
     const scrolledToggle = hitTestTimetableCanvas({ x: 30, y: 115 }, hitSnapshot, { left: 50, right: 0 });
     const slotRemove = hitTestTimetableCanvas({ x: 605, y: 92 }, hitSnapshot, { left: 0, right: 20 });
     const slotResize = hitTestTimetableCanvas({ x: 450, y: 166 }, hitSnapshot, { left: 0, right: 20 });
     const slotBody = hitTestTimetableCanvas({ x: 450, y: 110 }, hitSnapshot, { left: 0, right: 20 });
 
-    expect(scrolledPlay).toEqual({ kind: 'left_play', issueId: 10 });
+    expect(scrolledPlay).toEqual({
+      kind: 'left_card',
+      issueId: 10,
+      body: { x: 10, y: 100, width: 300, height: 80 },
+    });
+    expect(dividerHit).toEqual({ kind: 'pane_divider' });
     expect(scrolledToggle).toEqual({ kind: 'left_subtask_toggle', issueId: 10 });
     expect(slotRemove).toEqual({ kind: 'slot_remove', issueId: 10 });
     expect(slotResize).toEqual({ kind: 'slot_resize', issueId: 10, startMinutes: 600, durationMinutes: 60 });
@@ -98,7 +106,7 @@ describe('timetableCanvasLayout', () => {
 describe('timetableDragInteraction', () => {
   const dropzone = { x: LEFT_PANE_WIDTH + 56, y: 12, width: 560, height: 810 };
 
-  it('stays pressed below threshold and transitions to dragging with 15-min snap preview', () => {
+  it('stays pressed below threshold and transitions to dragging with 1-min snap preview', () => {
     const pressed = startTimetableCardPress({
       issueId: 10,
       source: 'left',
@@ -111,8 +119,10 @@ describe('timetableDragInteraction', () => {
     const slightMove = advanceTimetablePointer(pressed, { x: 102, y: 52 }, dropzone, 0);
     expect(slightMove.phase).toBe('pressed');
 
-    const overTimeline = advanceTimetablePointer(slightMove, { x: dropzone.x + 120, y: dropzone.y + 68 }, dropzone, 0);
-    expect(overTimeline).toMatchObject({ phase: 'dragging', previewStartMinutes: 570 });
+    const overTimeline = advanceTimetablePointer(slightMove, { x: dropzone.x + 120, y: dropzone.y + 68 }, dropzone, 0, null, 1);
+    expect(overTimeline).toMatchObject({ phase: 'dragging', previewStartMinutes: 572 });
+    const overTimelineDefault = advanceTimetablePointer(slightMove, { x: dropzone.x + 120, y: dropzone.y + 68 }, dropzone, 0);
+    expect(overTimelineDefault).toMatchObject({ phase: 'dragging', previewStartMinutes: 570 });
   });
 
   it('aligns preview start time to the dragged card top edge with right scroll offset', () => {
@@ -125,9 +135,11 @@ describe('timetableDragInteraction', () => {
       durationMinutes: 30,
     });
 
-    // Card top = (12 + 150 - 80) + 90 = 172 -> (172 - 12) / 1.5 = 106.67m -> 645 (10:45).
-    const dragged = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 150 }, dropzone, 90);
-    expect(dragged).toMatchObject({ phase: 'dragging', previewStartMinutes: 645 });
+    // Card top = (12 + 150 - 80) + 90 = 172 -> (172 - 12) / 1.5 = 106.67m -> 647 (1m) / 645 (15m).
+    const dragged1m = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 150 }, dropzone, 90, null, 1);
+    expect(dragged1m).toMatchObject({ phase: 'dragging', previewStartMinutes: 647 });
+    const dragged5m = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 150 }, dropzone, 90, null, 5);
+    expect(dragged5m).toMatchObject({ phase: 'dragging', previewStartMinutes: 645 });
   });
 
   it('clamps preview start time to 09:00-17:45 when the dragged card top extends past timeline bounds', () => {
@@ -185,12 +197,12 @@ describe('timetableDragInteraction', () => {
     const clickResult = finishTimetablePointer(pressed);
     expect(clickResult.action).toEqual({ kind: 'click', issueId: 10, source: 'slot' });
 
-    const dragged = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 95 }, dropzone, 0);
+    const dragged = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 95 }, dropzone, 0, null, 1);
     const dropResult = finishTimetablePointer(dragged);
-    expect(dropResult.action).toEqual({ kind: 'place_or_move', issueId: 10, startMinutes: 600, durationMinutes: 45 });
+    expect(dropResult.action).toEqual({ kind: 'place_or_move', issueId: 10, startMinutes: 597, durationMinutes: 45 });
   });
 
-  it('snaps resize duration to 15-minute steps and clamps between 15m and 18:00', () => {
+  it('snaps resize duration to configurable steps and clamps between 15m and 18:00', () => {
     const resizing = startTimetableResize({
       issueId: 10,
       pointerId: 3,
@@ -199,10 +211,14 @@ describe('timetableDragInteraction', () => {
       initialDurationMinutes: 15,
     });
 
-    const extended = advanceTimetablePointer(resizing, { x: 400, y: 290 }, dropzone, 0);
-    const tooShort = advanceTimetablePointer(resizing, { x: 400, y: 110 }, dropzone, 0);
+    const singleMinute = advanceTimetablePointer(resizing, { x: 400, y: 201.5 }, dropzone, 0, null, 1);
+    const defaultSnap = advanceTimetablePointer(resizing, { x: 400, y: 201.5 }, dropzone, 0);
+    const extended = advanceTimetablePointer(resizing, { x: 400, y: 290 }, dropzone, 0, null, 1);
+    const tooShort = advanceTimetablePointer(resizing, { x: 400, y: 110 }, dropzone, 0, null, 1);
     const finished = finishTimetablePointer(extended);
 
+    expect(singleMinute).toMatchObject({ phase: 'resizing', previewDurationMinutes: 16 });
+    expect(defaultSnap).toMatchObject({ phase: 'resizing', previewDurationMinutes: 15 });
     expect(extended).toMatchObject({ phase: 'resizing', previewDurationMinutes: 30 });
     expect(tooShort).toMatchObject({ phase: 'resizing', previewDurationMinutes: 15 });
     expect(finished.action).toEqual({ kind: 'resize', issueId: 10, durationMinutes: 30 });
@@ -218,5 +234,122 @@ describe('timetableDragInteraction', () => {
     });
 
     expect(cancelTimetablePointer(resizing)).toEqual({ phase: 'idle' });
+  });
+
+  const leftPane = { x: 0, y: 0, width: LEFT_PANE_WIDTH, height: 600 };
+
+  it('marks left-pane remove preview when dragging a slot over the left pane and clears on exit', () => {
+    const pressed = startTimetableCardPress({
+      issueId: 10,
+      source: 'slot',
+      pointerId: 4,
+      point: { x: 450, y: 120 },
+      offset: { x: 20, y: 10 },
+      durationMinutes: 45,
+    });
+
+    const overLeftPane = advanceTimetablePointer(pressed, { x: 120, y: 140 }, dropzone, 0, leftPane);
+    const overHourRail = advanceTimetablePointer(overLeftPane, { x: LEFT_PANE_WIDTH + 20, y: 140 }, dropzone, 0, leftPane);
+    const finished = finishTimetablePointer(overLeftPane);
+
+    expect(overLeftPane).toMatchObject({ phase: 'dragging', previewRemoveOnLeftPane: true, previewStartMinutes: null });
+    expect(overHourRail).toMatchObject({ phase: 'dragging', previewRemoveOnLeftPane: false, previewStartMinutes: null });
+    expect(finished.action).toEqual({ kind: 'remove_slot', issueId: 10 });
+    expect(finished.nextState).toEqual(createTimetablePointerState());
+  });
+
+  it('never marks remove preview when dragging a left-pane card over the left pane', () => {
+    const pressed = startTimetableCardPress({
+      issueId: 10,
+      source: 'left',
+      pointerId: 5,
+      point: { x: 80, y: 40 },
+      offset: { x: 20, y: 10 },
+      durationMinutes: 30,
+    });
+
+    const draggedLeft = advanceTimetablePointer(pressed, { x: 150, y: 180 }, dropzone, 0, leftPane);
+    const finished = finishTimetablePointer(draggedLeft);
+
+    expect(draggedLeft).toMatchObject({ phase: 'dragging', previewRemoveOnLeftPane: false, previewStartMinutes: null });
+    expect(finished.action).toEqual({ kind: 'cancel' });
+  });
+
+  it('cancels when releasing a dragged slot on the hour rail or after cancel', () => {
+    const pressed = startTimetableCardPress({
+      issueId: 10,
+      source: 'slot',
+      pointerId: 6,
+      point: { x: 450, y: 120 },
+      offset: { x: 20, y: 10 },
+      durationMinutes: 30,
+    });
+
+    const overHourRail = advanceTimetablePointer(pressed, { x: LEFT_PANE_WIDTH + 20, y: 140 }, dropzone, 0, leftPane);
+    const releaseResult = finishTimetablePointer(overHourRail);
+    const overLeftPane = advanceTimetablePointer(pressed, { x: 120, y: 140 }, dropzone, 0, leftPane);
+
+    expect(releaseResult.action).toEqual({ kind: 'cancel' });
+    expect(cancelTimetablePointer(overLeftPane)).toEqual({ phase: 'idle' });
+  });
+
+  it('resizes the left pane divider with safe clamping and supports cancellation', () => {
+    const start = startTimetablePaneResize({
+      pointerId: 9,
+      startX: 320,
+      initialWidth: 320,
+      canvasWidth: 960,
+    });
+
+    const widened = advanceTimetablePointer(start, { x: 520, y: 120 }, dropzone, 0);
+    expect(widened).toMatchObject({ phase: 'resizing_pane', previewWidth: 520 });
+
+    const tooWide = advanceTimetablePointer(widened, { x: 1200, y: 120 }, dropzone, 0);
+    expect(tooWide).toMatchObject({ phase: 'resizing_pane', previewWidth: 740 });
+
+    const tooNarrow = advanceTimetablePointer(widened, { x: 50, y: 120 }, dropzone, 0);
+    expect(tooNarrow).toMatchObject({ phase: 'resizing_pane', previewWidth: 240 });
+
+    const finished = finishTimetablePointer(widened);
+    expect(finished.action).toEqual({ kind: 'resize_pane', width: 520 });
+    expect(finished.nextState).toEqual({ phase: 'idle' });
+    expect(cancelTimetablePointer(widened)).toEqual({ phase: 'idle' });
+  });
+
+  it('maps timetable pointer phases and hit targets to Kanban-aligned cursors', () => {
+    expect(getTimetableCursor('idle', 'none')).toBe('default');
+    expect(getTimetableCursor('idle', 'left_card')).toBe('move');
+    expect(getTimetableCursor('idle', 'slot_body')).toBe('move');
+    expect(getTimetableCursor('idle', 'pane_divider')).toBe('col-resize');
+    expect(getTimetableCursor('idle', 'slot_resize')).toBe('ns-resize');
+
+    const pointerHits = [
+      'slot_play',
+      'slot_remove',
+      'left_subtask_toggle',
+      'left_card_subject',
+      'left_edit',
+      'left_delete',
+      'left_priority',
+      'left_date',
+      'left_progress',
+      'left_subtask_check',
+      'left_subtask_subject',
+      'left_subtask_progress',
+      'left_subtask_edit',
+      'left_subtask_delete',
+      'slot_subject',
+      'slot_edit',
+      'slot_priority',
+      'slot_date',
+      'slot_progress',
+    ] as const;
+    for (const hitKind of pointerHits) {
+      expect(getTimetableCursor('idle', hitKind)).toBe('pointer');
+    }
+
+    expect(getTimetableCursor('dragging', 'none')).toBe('move');
+    expect(getTimetableCursor('resizing_pane', 'none')).toBe('col-resize');
+    expect(getTimetableCursor('resizing', 'none')).toBe('ns-resize');
   });
 });

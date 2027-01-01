@@ -9,11 +9,19 @@ import {
 export const TIMELINE_START_MINUTES = 540;
 export const TIMELINE_END_MINUTES = 1080;
 export const TIMELINE_SNAP_MINUTES = 15;
+export const TIMELINE_SNAP_OPTIONS = [1, 5, 10, 15] as const;
+export const DEFAULT_TIMELINE_SNAP_MINUTES = 15;
+export const TIMELINE_SLOT_STEP_MINUTES = 1;
 export const DEFAULT_SLOT_DURATION_MINUTES = 30;
 export const MIN_SLOT_DURATION_MINUTES = 15;
 export const RECOMMENDED_MAX_SLOT_DURATION_MINUTES = 90;
 export const MIN_TARGET_STATUSES = 1;
 export const MAX_TARGET_STATUSES = 2;
+export const DEFAULT_LEFT_PANE_WIDTH_SINGLE = 320;
+export const DEFAULT_LEFT_PANE_WIDTH_DOUBLE = 620;
+export const MIN_LEFT_PANE_WIDTH = 240;
+export const MAX_LEFT_PANE_WIDTH = 1200;
+export const MIN_TIMELINE_PANE_WIDTH = 220;
 
 export const DEFAULT_FIXED_BAND_LABEL_KEYS: Readonly<Record<string, string>> = {
   'morning-triage': 'timetable_band_default_morning_triage',

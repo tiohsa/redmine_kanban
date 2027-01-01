@@ -175,12 +175,10 @@ function Harness({ today = TODAY }: { today?: string }) {
         onStashRecording={timer.stashFailedRecording}
         onBack={() => {}}
         onOpenSettings={() => {}}
-        onOpenHelp={() => {}}
         onPlaceOrMoveSlot={daily.placeOrMove}
         onResizeSlot={daily.resize}
         onRemoveSlot={daily.remove}
         onClearUnclosed={daily.clearUnclosed}
-        onAddExtraIssue={daily.addExtraIssue}
         onClearFeedback={timer.clearFeedback}
         onStartFocus={timer.startFocus}
         onStopTimer={timer.stopTimer}
@@ -226,10 +224,18 @@ describe('TimetableRetryQueue', () => {
   it('stashes failed light interruption recording, resets unrecordedSeconds, returns to focus, and survives rollover', async () => {
     mockedPostJson.mockRejectedValueOnce(new HttpError(500, { ok: false, message: 'Server error' }));
 
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
     const view = render(<Harness />);
     expect(screen.queryByRole('button', { name: /未送信/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
     fireEvent.click(screen.getByRole('button', { name: /#10 に戻る/ }));
     fireEvent.change(screen.getByLabelText('メモ（任意）'), { target: { value: '環境質問' } });
@@ -350,8 +356,16 @@ describe('TimetableRetryQueue', () => {
     view.unmount();
 
     mockedPostJson.mockRejectedValueOnce(new HttpError(500, { ok: false, message: 'Server error' }));
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
     render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     fireEvent.click(screen.getByRole('button', { name: '軽微な割り込み' }));
     fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '停止' }));
     fireEvent.click(screen.getByRole('button', { name: '記録して停止' }));
@@ -359,7 +373,7 @@ describe('TimetableRetryQueue', () => {
     const stashButton = await screen.findByRole('button', { name: 'ローカルに退避して戻る' });
     fireEvent.click(stashButton);
 
-    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('idle');
+    expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
     const daily = JSON.parse(localStorage.getItem(DAILY_KEY)!);
     expect(daily.dailyLogs['9000']?.unrecordedSeconds ?? 0).toBe(0);
     expect(JSON.parse(localStorage.getItem(RETRY_KEY)!).entries).toHaveLength(1);

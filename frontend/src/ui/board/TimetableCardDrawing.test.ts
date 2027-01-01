@@ -10,6 +10,7 @@ import {
   type CanvasTheme,
 } from './CanvasDrawing';
 import { getMetrics } from './metrics';
+import { createRectMap } from './HitTestIndex';
 
 function makeIssue(id: number, attrs: Partial<Issue> = {}): Issue {
   return {
@@ -103,6 +104,26 @@ function createContextSpy() {
   const strokeStyles: string[] = [];
   const fillStyles: string[] = [];
   const drawnTexts: string[] = [];
+  const textFills: Array<{ text: string; fillStyle: string }> = [];
+  const fillRectCalls: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    fillStyle: string;
+    shadowColor: string;
+    shadowBlur: number;
+    shadowOffsetX: number;
+    shadowOffsetY: number;
+  }> = [];
+  const fillShadows: Array<{
+    fillStyle: string;
+    shadowColor: string;
+    shadowBlur: number;
+    shadowOffsetX: number;
+    shadowOffsetY: number;
+  }> = [];
+  const strokeRecords: Array<{ strokeStyle: string; lineWidth: number }> = [];
   const ctx = {
     save: vi.fn(),
     restore: vi.fn(),
@@ -114,16 +135,37 @@ function createContextSpy() {
     quadraticCurveTo: vi.fn(),
     arc: vi.fn(),
     rect: vi.fn(),
-    fillRect: vi.fn(),
+    fillRect: vi.fn((x: number, y: number, width: number, height: number) => {
+      fillRectCalls.push({
+        x,
+        y,
+        width,
+        height,
+        fillStyle: String(ctx.fillStyle),
+        shadowColor: String(ctx.shadowColor),
+        shadowBlur: ctx.shadowBlur,
+        shadowOffsetX: ctx.shadowOffsetX,
+        shadowOffsetY: ctx.shadowOffsetY,
+      });
+    }),
     setLineDash: vi.fn(),
     fill: vi.fn(() => {
       fillStyles.push(String(ctx.fillStyle));
+      fillShadows.push({
+        fillStyle: String(ctx.fillStyle),
+        shadowColor: String(ctx.shadowColor),
+        shadowBlur: ctx.shadowBlur,
+        shadowOffsetX: ctx.shadowOffsetX,
+        shadowOffsetY: ctx.shadowOffsetY,
+      });
     }),
     stroke: vi.fn(() => {
       strokeStyles.push(String(ctx.strokeStyle));
+      strokeRecords.push({ strokeStyle: String(ctx.strokeStyle), lineWidth: ctx.lineWidth });
     }),
     fillText: vi.fn((text: string) => {
       drawnTexts.push(text);
+      textFills.push({ text, fillStyle: String(ctx.fillStyle) });
     }),
     measureText: (text: string) => ({ width: text.length * 7 }) as TextMetrics,
     fillStyle: '#000000',
@@ -134,6 +176,7 @@ function createContextSpy() {
     textAlign: 'left',
     shadowColor: 'transparent',
     shadowBlur: 0,
+    shadowOffsetX: 0,
     shadowOffsetY: 0,
     globalAlpha: 1,
   };
@@ -142,6 +185,10 @@ function createContextSpy() {
     drawnTexts,
     strokeStyles,
     fillStyles,
+    textFills,
+    fillRectCalls,
+    fillShadows,
+    strokeRecords,
   };
 }
 
@@ -341,9 +388,235 @@ describe('drawTimetableSlotCard', () => {
       showPlayButton: true,
     }, theme, 13);
 
-    expect(hits).toEqual({ playButton: null, removeButton: null, resizeHandle: null });
+    expect(hits).toEqual({
+      playButton: null,
+      removeButton: null,
+      resizeHandle: null,
+      subject: null,
+      editButton: null,
+      priorityBadge: null,
+      dateBadge: null,
+      progressBadge: null,
+    });
     expect(spy.drawnTexts).toEqual([]);
     expect(spy.fillStyles).toEqual([]);
     expect(spy.strokeStyles).toEqual([]);
+  });
+
+  it('registers edit, delete, subject, priority, date, and progress hit rects without legacy work timer buttons on left cards', () => {
+    const spy = createContextSpy();
+    const rectMap = createRectMap();
+    const issue = makeIssue(10, {
+      can_log_time: true,
+      priority_id: 2,
+      priority_name: 'Normal',
+      due_date: '2027-01-10',
+      done_ratio: 40,
+      subtasks: [{
+        id: 11,
+        subject: 'Subtask',
+        status_id: 1,
+        is_closed: false,
+        can_log_time: true,
+        done_ratio: 20,
+        permissions: { can_move: true, can_edit: true, can_delete: true, can_edit_done_ratio: true },
+      }],
+    });
+    const data = makeBoardData(issue);
+    const catalog = buildTrackerCatalog(data.lists.trackers);
+    const metrics = getMetrics(13);
+
+    drawTimetableCard(
+      spy.ctx,
+      { x: 10, y: 10, width: 300, height: 140 },
+      issue,
+      data,
+      catalog,
+      theme,
+      metrics,
+      13,
+      'standard',
+      {
+        rectMap,
+        hoveredCardIssueId: 10,
+        hoveredSubtaskKey: '10:11',
+        subtasksExpanded: true,
+      },
+    );
+
+    expect(rectMap.cardSubjects.has(10)).toBe(true);
+    expect(rectMap.editButtons.has(10)).toBe(true);
+    expect(rectMap.deleteButtons.has(10)).toBe(true);
+    expect(rectMap.priorityBadges.has(10)).toBe(true);
+    expect(rectMap.dateBadges.has(10)).toBe(true);
+    expect(rectMap.progressDonuts.has(10)).toBe(true);
+    expect(rectMap.workTimerButtons.size).toBe(0);
+    expect(rectMap.subtaskWorkTimerButtons.size).toBe(0);
+  });
+
+  it('omits ticket delete control on both 15m and 30m+ slots while keeping edit, subject, and metadata badges', () => {
+    const spy = createContextSpy();
+    const compactRect: Rect = { x: 0, y: 0, width: 300, height: 22.5 };
+    const compactHits = drawTimetableSlotCard(spy.ctx, compactRect, {
+      issueId: 10,
+      subject: 'Compact slot',
+      priorityName: 'High',
+      dueDate: '2027-01-10',
+      doneRatio: 50,
+      canEdit: true,
+      canEditDoneRatio: true,
+      timeRangeLabel: '09:00–09:15 (15m)',
+      showPlayButton: true,
+    }, theme, 13);
+
+    expect(compactHits.subject !== null && compactHits.editButton !== null).toBe(true);
+    expect(compactHits.priorityBadge === null && compactHits.dateBadge === null && compactHits.progressBadge === null).toBe(true);
+    expect('deleteButton' in compactHits).toBe(false);
+    expect(spy.drawnTexts).not.toContain('delete');
+
+    const tallHits = drawTimetableSlotCard(spy.ctx, tallRect, {
+      issueId: 10,
+      subject: 'Full slot',
+      priorityName: 'High',
+      dueDate: '2027-01-10',
+      doneRatio: 50,
+      canEdit: true,
+      canEditDoneRatio: true,
+      timeRangeLabel: '10:00–10:30 (30m)',
+      showPlayButton: true,
+    }, theme, 13);
+
+    expect(tallHits.priorityBadge !== null && tallHits.dateBadge !== null && tallHits.progressBadge !== null).toBe(true);
+    expect('deleteButton' in tallHits).toBe(false);
+  });
+
+  it('hides edit and metadata hit rects on read-only slots', () => {
+    const spy = createContextSpy();
+    const readOnlyHits = drawTimetableSlotCard(spy.ctx, tallRect, {
+      issueId: 10,
+      subject: 'Readonly slot',
+      priorityName: 'High',
+      dueDate: '2027-01-10',
+      doneRatio: 50,
+      canEdit: false,
+      canEditDoneRatio: false,
+      timeRangeLabel: '10:00–10:30 (30m)',
+      showPlayButton: false,
+    }, theme, 13);
+
+    expect(readOnlyHits.editButton).toBeNull();
+    expect(readOnlyHits.priorityBadge).toBeNull();
+    expect(readOnlyHits.dateBadge).toBeNull();
+    expect(readOnlyHits.progressBadge).toBeNull();
+  });
+
+  it('colors slot priority pill using the Kanban priority palette by priorityIndex', () => {
+    const spy = createContextSpy();
+    const wideRect: Rect = { x: 0, y: 0, width: 320, height: 60 };
+    drawTimetableSlotCard(spy.ctx, wideRect, {
+      issueId: 10,
+      subject: 'Urgent slot',
+      priorityName: 'Immediate',
+      priorityIndex: 4,
+      timeRangeLabel: '10:00–10:30 (30m)',
+    }, theme, 13);
+
+    expect(spy.fillStyles).toContain(theme.priorityPalette[4]!.bg);
+    expect(spy.textFills).toContainEqual({ text: 'Immediate', fillStyle: theme.priorityPalette[4]!.fg });
+  });
+
+  it.each([
+    { dueDate: '2027-01-09', expectedText: '!2027-01-09', bg: () => theme.badgeOverdueBg, fg: () => theme.badgeOverdueColor },
+    { dueDate: '2027-01-10', expectedText: '2027-01-10', bg: () => theme.badgeHighBg, fg: () => theme.badgeHighColor },
+    { dueDate: '2027-01-20', expectedText: '2027-01-20', bg: () => theme.badgeBg, fg: () => theme.textSecondary },
+  ])('colors slot due date pill for $dueDate relative to today', ({ dueDate, expectedText, bg, fg }) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-10T12:00:00'));
+    try {
+      const spy = createContextSpy();
+      const wideRect: Rect = { x: 0, y: 0, width: 320, height: 60 };
+      drawTimetableSlotCard(spy.ctx, wideRect, {
+        issueId: 10,
+        subject: 'Due slot',
+        dueDate,
+        timeRangeLabel: '10:00–10:30 (30m)',
+      }, theme, 13);
+
+      expect(spy.fillStyles).toContain(bg());
+      expect(spy.textFills).toContainEqual({ text: expectedText, fillStyle: fg() });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back cleanly when priorityIndex is null or omitted on slots', () => {
+    const spy = createContextSpy();
+    const wideRect: Rect = { x: 0, y: 0, width: 320, height: 60 };
+    drawTimetableSlotCard(spy.ctx, wideRect, {
+      issueId: 10,
+      subject: 'Default priority slot',
+      priorityName: 'Normal',
+      priorityIndex: null,
+      dueDate: null,
+      timeRangeLabel: '10:00–10:30 (30m)',
+    }, theme, 13);
+
+    expect(spy.fillStyles).toContain(theme.priorityPalette[1]!.bg);
+    expect(spy.textFills).toContainEqual({ text: 'Normal', fillStyle: theme.priorityPalette[1]!.fg });
+  });
+
+  it('draws light-theme slot card with white background, #cbd5e1 1px border, drop shadow, and 3px left accent', () => {
+    const spy = createContextSpy();
+    drawTimetableSlotCard(spy.ctx, tallRect, {
+      issueId: 21,
+      subject: 'Styled slot',
+      trackerId: 1,
+      timeRangeLabel: '09:00–10:00 (60m)',
+    }, theme, 13, 'light');
+
+    expect(spy.fillShadows[0]).toEqual({
+      fillStyle: '#ffffff',
+      shadowColor: 'rgba(15, 23, 42, 0.08)',
+      shadowBlur: 3,
+      shadowOffsetX: 0,
+      shadowOffsetY: 1,
+    });
+    expect(spy.strokeRecords).toContainEqual({ strokeStyle: '#cbd5e1', lineWidth: 1 });
+    expect(spy.fillRectCalls[0]?.width).toBe(3);
+    expect(spy.fillRectCalls[0]?.shadowBlur).toBe(0);
+  });
+
+  it('keeps focus timer and overlap border highlights ahead of the default #cbd5e1 border', () => {
+    const focusSpy = createContextSpy();
+    drawTimetableSlotCard(focusSpy.ctx, tallRect, {
+      issueId: 22,
+      subject: 'Focused',
+      timeRangeLabel: '09:00–10:00 (60m)',
+      activeTimerMode: 'focus',
+    }, theme, 13, 'light');
+
+    const overlapSpy = createContextSpy();
+    drawTimetableSlotCard(overlapSpy.ctx, tallRect, {
+      issueId: 23,
+      subject: 'Overlapping',
+      timeRangeLabel: '09:00–10:00 (60m)',
+      isOverlapping: true,
+    }, theme, 13, 'light');
+
+    expect(focusSpy.strokeRecords).toContainEqual({ strokeStyle: theme.primary, lineWidth: 2 });
+    expect(overlapSpy.strokeRecords).toContainEqual({ strokeStyle: theme.warn, lineWidth: 1.5 });
+  });
+
+  it('uses dark theme surface and border fallbacks instead of light slot colors when colorTheme is dark', () => {
+    const darkTheme: CanvasTheme = { ...theme, bgMain: '#0b0f19', surface: '#1e293b', border: '#3b4758', borderStrong: '#4e5d73' };
+    const spy = createContextSpy();
+    drawTimetableSlotCard(spy.ctx, tallRect, {
+      issueId: 24,
+      subject: 'Dark slot',
+      timeRangeLabel: '09:00–10:00 (60m)',
+    }, darkTheme, 13, 'dark');
+
+    expect(spy.fillShadows[0]?.fillStyle).toBe('#1e293b');
+    expect(spy.strokeRecords).toContainEqual({ strokeStyle: '#4e5d73', lineWidth: 1 });
   });
 });

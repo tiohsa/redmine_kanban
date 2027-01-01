@@ -61,6 +61,13 @@ const LABELS: Record<string, string> = {
   timetable_heavy_submit: '起票して開始',
   timetable_heavy_create_failed: '割り込みチケットの起票に失敗しました。',
   move_failed: 'ステータス移動に失敗しました。',
+  issue_priority: '優先度',
+  due_date: '期日',
+  issue_done_ratio: '進捗率',
+  view: '詳細',
+  edit: '編集',
+  delete: '削除',
+  update_failed: '更新に失敗しました。',
 };
 
 function makeSnapshot() {
@@ -78,6 +85,10 @@ function makeSnapshot() {
   ];
   snapshot.lanes = [];
   snapshot.lists.trackers = [{ id: 1, name: 'Feature', workflow_status_ids: [1, 2, 3], default_status_id: 1, available_project_ids: [4] }];
+  snapshot.lists.priorities = [
+    { id: 1, name: 'Low' },
+    { id: 2, name: 'Normal' },
+  ];
   snapshot.entities = [
     {
       ...snapshot.entities[0],
@@ -85,9 +96,14 @@ function makeSnapshot() {
       subject: 'Transition Task',
       status_id: 1,
       status_is_closed: false,
+      priority_id: 2,
+      priority_name: 'Normal',
+      due_date: '2027-01-10',
+      done_ratio: 20,
       lock_version: 3,
       can_log_time: true,
       allowed_status_ids: [1, 2, 3],
+      permissions: { can_move: true, can_edit: true, can_delete: true, can_edit_done_ratio: true },
       urls: { issue: '/issues/10', issue_edit: '/issues/10/edit' },
     },
   ];
@@ -150,14 +166,28 @@ describe('App timetable status transitions', () => {
     );
     await screen.findByTestId('canvas-board');
     fireEvent.click(await screen.findByRole('button', { name: '今日の実行' }));
-    await screen.findByTestId('timetable-timer-bar');
+    await screen.findByTestId('timetable-canvas');
+  }
+
+  function seedPlacedSlot10() {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    localStorage.setItem('rk_timetable_daily:/projects/demo/kanban:user:7', JSON.stringify({
+      version: 1,
+      date: today,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
   }
 
   it('shows timetable warning without duplicate board error when start status move returns 422', async () => {
+    seedPlacedSlot10();
     mockedPostJson.mockRejectedValueOnce(new HttpError(422, { ok: false, message: 'Transition denied', code: 'WORKFLOW_TRANSITION_NOT_ALLOWED' }));
     await openTimetable();
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(LABELS.timetable_timer_status_transition_failed);
@@ -180,9 +210,10 @@ describe('App timetable status transitions', () => {
         issue: { ...makeSnapshot().entities[0], status_id: 2, lock_version: 4 },
       };
     });
+    seedPlacedSlot10();
     await openTimetable();
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     await waitFor(() => expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus'));
     fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '完了' }));
     fireEvent.click(screen.getByRole('button', { name: '記録して完了' }));
@@ -209,9 +240,10 @@ describe('App timetable status transitions', () => {
         issue: { ...makeSnapshot().entities[0], status_id: statusId, is_closed: isClosed, status_is_closed: isClosed, lock_version: isClosed ? 5 : 4, can_log_time: true },
       };
     });
+    seedPlacedSlot10();
     await openTimetable();
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     await waitFor(() => expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus'));
     fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '完了' }));
     fireEvent.click(screen.getByRole('button', { name: '記録して完了' }));
@@ -320,10 +352,11 @@ describe('App timetable status transitions', () => {
 
   it('keeps focus timer running and shows warning with Open settings when heavy interruption create fails with 422', async () => {
     seedHeavyTemplate();
+    seedPlacedSlot10();
     mockedPostJson.mockRejectedValueOnce(new HttpError(422, { ok: false, message: 'Subject invalid' }));
     await openTimetable();
 
-    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 #10' }));
+    fireEvent.click(screen.getByRole('button', { name: '集中タイマー開始 slot #10' }));
     expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus');
 
     await submitHeavyFromMenu();
@@ -331,5 +364,117 @@ describe('App timetable status transitions', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Subject invalid');
     expect(screen.getByRole('button', { name: '設定を開く' })).toBeTruthy();
     expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus');
+  });
+
+  it('opens DatePopup from timetable, stays visible across scroll/resize, updates via API v3 with lock_version without refetching /kanban/data', async () => {
+    seedPlacedSlot10();
+    mockedPostJson.mockImplementation(async (url: string, body?: unknown) => {
+      if (url.includes('/issues/10')) {
+        const patch = (body as { issue?: Record<string, unknown> } | undefined)?.issue ?? {};
+        return {
+          ok: true,
+          contract_version: 3,
+          issue: { ...makeSnapshot().entities[0], ...patch, lock_version: 4 },
+        };
+      }
+      return { ok: true };
+    });
+
+    await openTimetable();
+
+    const leftCard = screen.getByTestId('timetable-left-card-10');
+    fireEvent.click(within(leftCard).getByRole('button', { name: '期日 #10' }));
+    await waitFor(() => {
+      expect(document.querySelector('.rk-minimax-datepicker')).not.toBeNull();
+    });
+    fireEvent.scroll(window);
+    fireEvent.resize(window);
+    expect(document.querySelector('.rk-minimax-datepicker')).not.toBeNull();
+
+    const dayCell = document.querySelector<HTMLElement>('.react-datepicker__day--020:not(.react-datepicker__day--outside-month)');
+    expect(dayCell).not.toBeNull();
+    fireEvent.click(dayCell!);
+
+    await waitFor(() => {
+      expect(mockedPostJson).toHaveBeenCalledWith(
+        expect.stringContaining('/issues/10'),
+        expect.objectContaining({ issue: expect.objectContaining({ due_date: '2027-01-20', lock_version: 3 }) }),
+        'PATCH',
+      );
+    });
+    expect(mockedGetJson.mock.calls.filter(([url]) => url.includes('/kanban/data'))).toHaveLength(1);
+
+    const dailySaved = JSON.parse(localStorage.getItem('rk_timetable_daily:/projects/demo/kanban:user:7') || '{}');
+    expect(dailySaved.slots['10']).toEqual({ issueId: 10, startMinutes: 600, durationMinutes: 30 });
+  });
+
+  it('keeps timeline slots and timer intact and shows error when inline priority update fails with 422', async () => {
+    seedPlacedSlot10();
+    mockedPostJson.mockRejectedValueOnce(new HttpError(422, { ok: false, message: 'Update rejected' }));
+    await openTimetable();
+
+    const leftCard = screen.getByTestId('timetable-left-card-10');
+    fireEvent.click(within(leftCard).getByRole('button', { name: '優先度 #10' }));
+    const popup = await screen.findByRole('group', { name: '優先度' });
+    fireEvent.click(within(popup).getByRole('button', { name: 'Low' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Update rejected')).toBeTruthy();
+    });
+    const dailySaved = JSON.parse(localStorage.getItem('rk_timetable_daily:/projects/demo/kanban:user:7') || '{}');
+    expect(dailySaved.slots['10']).toEqual({ issueId: 10, startMinutes: 600, durationMinutes: 30 });
+  });
+
+  it('fires start-time browser notification for placed open slot even while on Kanban board view', async () => {
+    const originalNotification = globalThis.Notification;
+    const notifications: Array<{ title: string; options?: NotificationOptions }> = [];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2027, 0, 1, 9, 59, 0, 0));
+
+    class MockNotification {
+      static permission: NotificationPermission = 'granted';
+      constructor(title: string, options?: NotificationOptions) {
+        notifications.push({ title, options });
+      }
+    }
+    Object.defineProperty(globalThis, 'Notification', {
+      configurable: true,
+      writable: true,
+      value: MockNotification,
+    });
+
+    try {
+      seedPlacedSlot10();
+      render(
+        <QueryClientProvider client={queryClient}>
+          <App dataUrl={DATA_URL} initialCurrentUserId={7} initialLabels={LABELS} />
+        </QueryClientProvider>,
+      );
+      await screen.findByTestId('canvas-board');
+
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => {
+        expect(notifications).toEqual([
+          {
+            title: 'Start time (10:00)',
+            options: {
+              body: '#10 Transition Task',
+              tag: 'rk-timetable:2027-01-01:10:start:600',
+            },
+          },
+        ]);
+      });
+    } finally {
+      vi.useRealTimers();
+      if (originalNotification === undefined) {
+        delete (globalThis as { Notification?: typeof Notification }).Notification;
+      } else {
+        Object.defineProperty(globalThis, 'Notification', {
+          configurable: true,
+          writable: true,
+          value: originalNotification,
+        });
+      }
+    }
   });
 });

@@ -58,6 +58,10 @@ export function formatElapsedClock(totalSeconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+export function canStartFocusTimer(state: TimetableDailyState, issueId: number): boolean {
+  return Boolean(state.slots[String(issueId)]);
+}
+
 export function startFocusTimer(
   state: TimetableDailyState,
   issueId: number,

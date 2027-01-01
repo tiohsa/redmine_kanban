@@ -215,6 +215,21 @@ export function useTimetableSettings({
     return next;
   }, [settings.updatedAt, storageKey]);
 
+  const updateLeftPaneWidth = useCallback((width: number | undefined): TimetableSettings => {
+    const { leftPaneWidth: _previousWidth, ...rest } = settings;
+    const next: TimetableSettings = {
+      ...rest,
+      ...(width !== undefined ? { leftPaneWidth: width } : {}),
+      version: TIMETABLE_SCHEMA_VERSION,
+      updatedAt: Math.max(Date.now(), settings.updatedAt + 1),
+    };
+    if (writeTimetableSettings(storageKey, next)) {
+      setLastExternalRaw(JSON.stringify(next));
+    }
+    setSettings(next);
+    return next;
+  }, [settings, storageKey]);
+
   return {
     storageKey,
     settings,
@@ -225,5 +240,6 @@ export function useTimetableSettings({
     verifyIntakeIssue,
     resetVerification,
     saveSettings,
+    updateLeftPaneWidth,
   };
 }

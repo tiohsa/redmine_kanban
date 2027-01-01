@@ -7,7 +7,7 @@ import {
   createEmptyTimetableDailyState,
 } from './defaults';
 import {
-  addExtraIssueId,
+  assignExtraIssueColumnIndex,
   clearAllSlots,
   clearUnclosedSlots,
   detectOverlappingIssueIds,
@@ -15,15 +15,20 @@ import {
   needsRolloverConfirmation,
   parseTimetableDailyState,
   parseTimetableSettings,
+  parseSnapMinutes,
   placeOrMoveSlot,
   prependExtraIssueId,
   removeSlot,
   resizeSlot,
   resolveDefaultTargetStatusIds,
   resolveEffectiveFixedBands,
+  resolveLeftPaneWidth,
+  resolveOrderedTargetStatusIds,
+  resolveSnapMinutes,
   roundUpToFiveMinutes,
   shouldAcceptIncomingState,
   snapToQuarterHour,
+  snapToSlotStep,
   toggleTargetStatusId,
   validateFixedBands,
 } from './domain';
@@ -101,26 +106,60 @@ describe('timetable rounding and snapping', () => {
     expect(minutesToRedmineHours(90)).toBe(1.5);
   });
 
-  it('snaps minutes to 15-minute boundaries', () => {
+  it('snaps minutes to 15-minute boundaries and configurable slot steps', () => {
     expect(snapToQuarterHour(547)).toBe(540);
     expect(snapToQuarterHour(548)).toBe(555);
     expect(snapToQuarterHour(555)).toBe(555);
+    expect(snapToSlotStep(547)).toBe(540);
+    expect(snapToSlotStep(547.4, 1)).toBe(547);
+    expect(snapToSlotStep(547.6, 1)).toBe(548);
+    expect(snapToSlotStep(547, 5)).toBe(545);
+    expect(snapToSlotStep(547, 10)).toBe(550);
+  });
+
+  it('parses and resolves snapMinutes with safe fallback to 15', () => {
+    expect(parseSnapMinutes(1)).toBe(1);
+    expect(parseSnapMinutes(5)).toBe(5);
+    expect(parseSnapMinutes(10)).toBe(10);
+    expect(parseSnapMinutes(15)).toBe(15);
+    expect(parseSnapMinutes(7)).toBeUndefined();
+    expect(parseSnapMinutes('5')).toBeUndefined();
+    expect(resolveSnapMinutes(undefined)).toBe(15);
+    expect(resolveSnapMinutes(7)).toBe(15);
+    expect(resolveSnapMinutes(5)).toBe(5);
+
+    const parsedValid = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 10, targetStatusIds: [1], snapMinutes: 5 }),
+      statuses,
+    );
+    expect(parsedValid.snapMinutes).toBe(5);
+
+    const parsedInvalid = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 10, targetStatusIds: [1], snapMinutes: 99 }),
+      statuses,
+    );
+    expect(parsedInvalid.snapMinutes).toBeUndefined();
   });
 });
 
 describe('timetable slot manipulation and overlap detection', () => {
-  it('places and moves a single slot per issue without mutating input or losing dailyLogs', () => {
+  it('places and moves a single slot per issue at configurable granularity without mutating input or losing dailyLogs', () => {
     const base = {
       ...createEmptyTimetableDailyState('2026-05-01', 100),
       dailyLogs: { '10': { unrecordedSeconds: 300, recordedSeconds: 600, extensionCount: 1 } },
     };
-    const placed = placeOrMoveSlot(base, 10, 547, 44, 200);
+    const placed1m = placeOrMoveSlot(base, 10, 547.4, 31.2, 200, 1);
     expect(base.slots).toEqual({});
-    expect(placed.slots).toEqual({
+    expect(placed1m.slots).toEqual({
+      '10': { issueId: 10, startMinutes: 547, durationMinutes: 31 },
+    });
+
+    const placedDefault = placeOrMoveSlot(base, 10, 547, 44, 200);
+    expect(placedDefault.slots).toEqual({
       '10': { issueId: 10, startMinutes: TIMELINE_START_MINUTES, durationMinutes: 45 },
     });
 
-    const moved = placeOrMoveSlot(placed, 10, 1075, 60, 300);
+    const moved = placeOrMoveSlot(placed1m, 10, 1075, 60, 300, 1);
     expect(Object.keys(moved.slots)).toEqual(['10']);
     expect(moved.slots['10']).toEqual({
       issueId: 10,
@@ -131,14 +170,16 @@ describe('timetable slot manipulation and overlap detection', () => {
     expect(moved.updatedAt).toBe(300);
   });
 
-  it('resizes slots with 15-minute snap, minimum 15, and end-of-day clamp', () => {
-    const state = placeOrMoveSlot(createEmptyTimetableDailyState('2026-05-01', 100), 10, 1050, 15, 110);
-    expect(resizeSlot(state, 10, 5, 120)).toBe(state);
-    expect(resizeSlot(state, 10, 90, 130).slots['10'].durationMinutes).toBe(30);
-    expect(resizeSlot(state, 999, 60, 140)).toBe(state);
+  it('resizes slots with configurable snap step, minimum 15, and end-of-day clamp', () => {
+    const state = placeOrMoveSlot(createEmptyTimetableDailyState('2026-05-01', 100), 10, 1050, 15, 110, 1);
+    expect(resizeSlot(state, 10, 5, 120, 1)).toBe(state);
+    expect(resizeSlot(state, 10, 90, 130, 1).slots['10'].durationMinutes).toBe(30);
+    expect(resizeSlot(state, 999, 60, 140, 1)).toBe(state);
 
-    const mid = placeOrMoveSlot(createEmptyTimetableDailyState('2026-05-01', 100), 10, 600, 30, 110);
-    expect(resizeSlot(mid, 10, 34, 120)).toBe(mid);
+    const mid = placeOrMoveSlot(createEmptyTimetableDailyState('2026-05-01', 100), 10, 600, 30, 110, 1);
+    expect(resizeSlot(mid, 10, 30.4, 120, 1)).toBe(mid);
+    expect(resizeSlot(mid, 10, 31, 125, 1).slots['10'].durationMinutes).toBe(31);
+    expect(resizeSlot(mid, 10, 34, 130)).toBe(mid);
   });
 
   it('removes a slot or clears all slots while preserving dailyLogs', () => {
@@ -156,13 +197,13 @@ describe('timetable slot manipulation and overlap detection', () => {
     expect(cleared.dailyLogs).toEqual(logs);
   });
 
-  it('detects overlapping slots using half-open intervals', () => {
+  it('detects overlapping slots using half-open intervals at 1-minute precision', () => {
     const overlapping = detectOverlappingIssueIds({
-      '1': { issueId: 1, startMinutes: 540, durationMinutes: 30 },
-      '2': { issueId: 2, startMinutes: 570, durationMinutes: 30 },
-      '3': { issueId: 3, startMinutes: 585, durationMinutes: 30 },
+      '1': { issueId: 1, startMinutes: 540, durationMinutes: 20 },
+      '2': { issueId: 2, startMinutes: 559, durationMinutes: 30 },
+      '3': { issueId: 3, startMinutes: 589, durationMinutes: 30 },
     });
-    expect([...overlapping].sort((a, b) => a - b)).toEqual([2, 3]);
+    expect([...overlapping].sort((a, b) => a - b)).toEqual([1, 2]);
   });
 });
 
@@ -216,6 +257,51 @@ describe('timetable rollover, staleness, and tolerant parsers', () => {
       completeStatusId: null,
       targetStatusIds: [3, 1],
     });
+
+    const withWidth = parseTimetableSettings(JSON.stringify({
+      version: 1,
+      updatedAt: 500,
+      targetStatusIds: [1],
+      leftPaneWidth: 540.6,
+    }), statuses);
+    expect(withWidth.leftPaneWidth).toBe(541);
+
+    const clampedWidth = parseTimetableSettings(JSON.stringify({
+      version: 1,
+      updatedAt: 500,
+      targetStatusIds: [1],
+      leftPaneWidth: 50,
+    }), statuses);
+    expect(clampedWidth.leftPaneWidth).toBe(240);
+
+    const badWidth = parseTimetableSettings(JSON.stringify({
+      version: 1,
+      updatedAt: 500,
+      targetStatusIds: [1],
+      leftPaneWidth: 'wide',
+    }), statuses);
+    expect(badWidth.leftPaneWidth).toBeUndefined();
+  });
+
+  it('resolves left pane width defaults and viewport clamps safely', () => {
+    expect(resolveLeftPaneWidth(undefined, 1)).toBe(320);
+    expect(resolveLeftPaneWidth(undefined, 2)).toBe(620);
+    expect(resolveLeftPaneWidth(500, 1, 1000)).toBe(500);
+    expect(resolveLeftPaneWidth(1100, 2, 900)).toBe(680);
+    expect(resolveLeftPaneWidth(100, 1, 900)).toBe(240);
+    expect(resolveLeftPaneWidth(undefined, 2, 400)).toBe(200);
+  });
+
+  it('orders target statuses and assigns extra issues by Kanban column order', () => {
+    const boardCols = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+    expect(resolveOrderedTargetStatusIds([3, 1, 3], boardCols)).toEqual([1, 3]);
+    expect(resolveOrderedTargetStatusIds([99, 2], boardCols)).toEqual([2, 99]);
+
+    expect(assignExtraIssueColumnIndex(1, [1, 3], boardCols)).toBe(0);
+    expect(assignExtraIssueColumnIndex(2, [1, 3], boardCols)).toBe(0);
+    expect(assignExtraIssueColumnIndex(3, [1, 3], boardCols)).toBe(1);
+    expect(assignExtraIssueColumnIndex(4, [1, 3], boardCols)).toBe(1);
+    expect(assignExtraIssueColumnIndex(4, [2], boardCols)).toBe(0);
   });
 
   it('falls back safely when daily state JSON is corrupt, wrong version, or contains malformed entries', () => {
@@ -261,25 +347,6 @@ describe('timetable rollover, staleness, and tolerant parsers', () => {
     }), '2026-05-01');
 
     expect('extraIssueIds' in parsed).toBe(false);
-  });
-
-  it('adds extra issue IDs uniquely while ignoring non-positive IDs and preserving other state', () => {
-    const logs = { '10': { unrecordedSeconds: 120, recordedSeconds: 60, extensionCount: 1 } };
-    const base = placeOrMoveSlot(
-      { ...createEmptyTimetableDailyState('2026-05-01', 100), dailyLogs: logs },
-      10,
-      540,
-      30,
-      110,
-    );
-
-    const added = addExtraIssueId(base, 25, 200);
-    expect(added.extraIssueIds).toEqual([25]);
-    expect(added.slots).toEqual(base.slots);
-    expect(added.dailyLogs).toEqual(logs);
-    expect(addExtraIssueId(added, 25, 210)).toBe(added);
-    expect(addExtraIssueId(added, 0, 220)).toBe(added);
-    expect(addExtraIssueId(added, -5, 230)).toBe(added);
   });
 
   it('clears only unclosed slots while preserving closed slots and all dailyLogs', () => {

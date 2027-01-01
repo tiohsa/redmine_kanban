@@ -1,7 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { RecordingPopoverState } from '../../application/timetable/useTimetableFocusTimer';
-import type { BoardData, BoardIssueEntity } from '../../model/board/types';
-import { resolveEffectiveFixedBands } from '../../model/timetable/domain';
+import type { BoardData, BoardIssueEntity, Issue } from '../../model/board/types';
+import {
+  assignExtraIssueColumnIndex,
+  resolveEffectiveFixedBands,
+  resolveOrderedTargetStatusIds,
+  resolveSnapMinutes,
+} from '../../model/timetable/domain';
+import { sortIssues, type SortConfig } from '../../model/view/sort';
 import { buildHeavyInterruptDefaultSubject, formatElapsedClock } from '../../model/timetable/timer';
 import type { RolloverSummary } from '../../model/timetable/rollover';
 import type {
@@ -10,6 +16,7 @@ import type {
   TimetableSettings,
 } from '../../model/timetable/types';
 import type { CardDisplayMode, KanbanColorTheme } from '../useKanbanPreferences';
+import { WorkTimerIcon } from '../workTimer/WorkTimerIcon';
 import { TimetableCanvasBoard } from './TimetableCanvasBoard';
 import { TimetableRecordingPopover } from './TimetableRecordingPopover';
 import { TimetableRolloverModal } from './TimetableRolloverModal';
@@ -21,6 +28,8 @@ type Props = {
   today: string;
   settings: TimetableSettings;
   dailyState: TimetableDailyState;
+  filteredIssueIds?: ReadonlySet<number>;
+  sortConfig?: SortConfig;
   fontSize?: number;
   cardDisplayMode?: CardDisplayMode;
   colorTheme?: KanbanColorTheme;
@@ -43,12 +52,19 @@ type Props = {
   onStartRolloverRecording?: () => void;
   onBack: () => void;
   onOpenSettings: () => void;
-  onOpenHelp: () => void;
   onPlaceOrMoveSlot: (issueId: number, startMinutes: number, durationMinutes?: number) => void;
   onResizeSlot: (issueId: number, nextDurationMinutes: number) => void;
   onRemoveSlot: (issueId: number) => void;
   onClearUnclosed: (closedIssueIds: ReadonlySet<number>) => void;
-  onAddExtraIssue: (issueId: number) => void;
+  onChangeLeftPaneWidth?: (width: number | undefined) => void;
+  busyIssueIds?: ReadonlySet<number>;
+  onView?: (issueId: number) => void;
+  onEdit?: (issueId: number) => void;
+  onDelete?: (issueId: number) => void;
+  onPriorityClick?: (issueId: number, currentPriorityId: number, x: number, y: number, source?: HTMLElement) => void;
+  onDateClick?: (issueId: number, currentDate: string | null, x: number, y: number, source?: HTMLElement) => void;
+  onProgressClick?: (issueId: number, currentDoneRatio: number, x: number, y: number, source?: HTMLElement) => void;
+  onSubtaskToggle?: (subtaskId: number, currentClosed: boolean) => void;
   onClearFeedback?: () => void;
   onStartFocus?: (issueId: number) => void;
   onStopTimer?: () => void;
@@ -74,6 +90,8 @@ export function TimetableExecutionView({
   today,
   settings,
   dailyState,
+  filteredIssueIds,
+  sortConfig,
   fontSize = 13,
   cardDisplayMode = 'standard',
   colorTheme = 'light',
@@ -96,12 +114,19 @@ export function TimetableExecutionView({
   onStartRolloverRecording = () => {},
   onBack,
   onOpenSettings,
-  onOpenHelp,
   onPlaceOrMoveSlot,
   onResizeSlot,
   onRemoveSlot,
   onClearUnclosed,
-  onAddExtraIssue,
+  onChangeLeftPaneWidth,
+  busyIssueIds,
+  onView,
+  onEdit,
+  onDelete,
+  onPriorityClick,
+  onDateClick,
+  onProgressClick,
+  onSubtaskToggle,
   onClearFeedback = () => {},
   onStartFocus,
   onStopTimer = () => {},
@@ -119,11 +144,11 @@ export function TimetableExecutionView({
 }: Props) {
   const labels = data.labels;
   const [unplacedOnly, setUnplacedOnly] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [heavyMenuOpen, setHeavyMenuOpen] = useState(false);
   const [activeHeavyTemplate, setActiveHeavyTemplate] = useState<HeavyInterruptTemplate | null>(null);
   const [heavySubject, setHeavySubject] = useState('');
   const [expandedIssueIds, setExpandedIssueIds] = useState<ReadonlySet<number>>(() => new Set());
+  const [previewLeftPaneWidth, setPreviewLeftPaneWidth] = useState<number | null>(null);
   const heavySelectedRef = useRef<string | null>(null);
 
   const entityById = useMemo(() => {
@@ -163,44 +188,93 @@ export function TimetableExecutionView({
     return list;
   }, [data.tree?.root_ids, entityById]);
 
-  const targetStatusSet = useMemo(() => new Set(settings.targetStatusIds), [settings.targetStatusIds]);
-  const extraIssueSet = useMemo(() => new Set(dailyState.extraIssueIds ?? []), [dailyState.extraIssueIds]);
+  const boardColumns = useMemo(() => data.columns ?? [], [data.columns]);
+  const orderedTargetStatusIds = useMemo(
+    () => resolveOrderedTargetStatusIds(settings.targetStatusIds, boardColumns),
+    [boardColumns, settings.targetStatusIds],
+  );
+
+  const priorityRank = useMemo(() => {
+    const rank = new Map<number, number>();
+    for (const [index, priority] of (data.lists.priorities ?? []).entries()) {
+      rank.set(priority.id, index);
+    }
+    return rank;
+  }, [data.lists.priorities]);
 
   const targetColumnLabel = useMemo(() => {
-    const names = settings.targetStatusIds
+    const names = orderedTargetStatusIds
       .map((id) => columnById.get(id)?.name)
       .filter((name): name is string => Boolean(name));
     return names.length > 0 ? names.join(' / ') : (labels.timetable_exec_title ?? "Today's Execution");
-  }, [columnById, labels.timetable_exec_title, settings.targetStatusIds]);
+  }, [columnById, labels.timetable_exec_title, orderedTargetStatusIds]);
 
-  const leftPaneIssues = useMemo(() => {
+  const leftColumns = useMemo(() => {
     const extraOrder = dailyState.extraIssueIds ?? [];
-    const prepended: BoardIssueEntity[] = [];
-    const seen = new Set<number>();
+    const columnCount = Math.max(1, orderedTargetStatusIds.length);
+    const extrasByColumn: BoardIssueEntity[][] = Array.from({ length: columnCount }, () => []);
+    const seenExtraIds = new Set<number>();
+
     for (const id of extraOrder) {
       const entity = entityById.get(id);
-      if (entity && !seen.has(id)) {
-        prepended.push(entity);
-        seen.add(id);
-      }
+      if (!entity || seenExtraIds.has(id)) continue;
+      seenExtraIds.add(id);
+      const colIndex = assignExtraIssueColumnIndex(entity.status_id, orderedTargetStatusIds, boardColumns);
+      extrasByColumn[colIndex].push(entity);
     }
-    const targetIssues = rootIssues.filter((issue) => targetStatusSet.has(issue.status_id) && !seen.has(issue.id));
-    return [...prepended, ...targetIssues];
-  }, [dailyState.extraIssueIds, entityById, rootIssues, targetStatusSet]);
 
-  const displayedLeftIssues = useMemo(() => (
-    unplacedOnly
-      ? leftPaneIssues.filter((issue) => !dailyState.slots[String(issue.id)])
-      : leftPaneIssues
-  ), [dailyState.slots, leftPaneIssues, unplacedOnly]);
+    const effectiveStatusIds = orderedTargetStatusIds.length > 0 ? orderedTargetStatusIds : [0];
+    return effectiveStatusIds.map((statusId, colIndex) => {
+      const prepended = extrasByColumn[colIndex] ?? [];
+      const columnTargetIssues = orderedTargetStatusIds.length > 0
+        ? rootIssues.filter((issue) => (
+          issue.status_id === statusId
+          && !seenExtraIds.has(issue.id)
+          && (!filteredIssueIds || filteredIssueIds.has(issue.id))
+        ))
+        : [];
+      const sortedTargets = sortConfig
+        ? sortIssues(columnTargetIssues as unknown as Issue[], sortConfig, priorityRank) as unknown as BoardIssueEntity[]
+        : columnTargetIssues;
+      const allIssues = [...prepended, ...sortedTargets];
+      const displayedIssues = unplacedOnly
+        ? allIssues.filter((issue) => !dailyState.slots[String(issue.id)])
+        : allIssues;
 
-  const addableIssues = useMemo(() => (
-    rootIssues.filter((issue) => (
-      !targetStatusSet.has(issue.status_id)
-      && !extraIssueSet.has(issue.id)
-      && !closedIssueIds.has(issue.id)
-    ))
-  ), [closedIssueIds, extraIssueSet, rootIssues, targetStatusSet]);
+      return {
+        statusId,
+        title: columnById.get(statusId)?.name ?? (labels.timetable_exec_title ?? "Today's Execution"),
+        totalCount: allIssues.length,
+        issues: displayedIssues,
+        allIssues,
+      };
+    });
+  }, [
+    boardColumns,
+    columnById,
+    dailyState.extraIssueIds,
+    dailyState.slots,
+    entityById,
+    filteredIssueIds,
+    labels.timetable_exec_title,
+    orderedTargetStatusIds,
+    priorityRank,
+    rootIssues,
+    sortConfig,
+    unplacedOnly,
+  ]);
+
+  const leftPaneIssues = useMemo(
+    () => leftColumns.flatMap((col) => col.allIssues),
+    [leftColumns],
+  );
+
+  const displayedLeftIssues = useMemo(
+    () => leftColumns.flatMap((col) => col.issues),
+    [leftColumns],
+  );
+
+  const effectiveLeftPaneWidth = previewLeftPaneWidth ?? settings.leftPaneWidth;
 
   const fixedBands = useMemo(() => resolveEffectiveFixedBands(settings, labels), [labels, settings]);
 
@@ -221,6 +295,7 @@ export function TimetableExecutionView({
   const isFocusRunning = activeTimer.mode === 'focus' && activeTimer.issueId !== null;
   const isInterruptionRunning = activeTimer.mode === 'light_interruption' && activeTimer.issueId !== null;
   const isHeavyRunning = activeTimer.mode === 'heavy_interruption' && activeTimer.issueId !== null;
+  const isTimerRunning = isFocusRunning || isInterruptionRunning || isHeavyRunning;
   const templates = heavyInterruptTemplates ?? settings.heavyInterruptTemplates ?? [];
   const bulkRecordLabel = (labels.timetable_timer_bulk_record ?? 'Record all (%{count})').replace(
     '%{count}',
@@ -263,141 +338,73 @@ export function TimetableExecutionView({
       <div className="rk-timetable-exec-header-wrap">
         <header className="rk-timetable-exec-header">
           <div className="rk-timetable-exec-header-left">
+            <h2 className="rk-timetable-exec-title">
+              {`${labels.timetable_exec_title ?? "Today's Execution"} (${today} 09:00–18:00)`}
+            </h2>
+          </div>
+
+          <div className="rk-timetable-exec-header-right">
+            {retryQueueCount > 0 && onOpenRetryQueue ? (
+              <button
+                type="button"
+                className="rk-timetable-control-btn rk-timetable-retry-badge"
+                onClick={onOpenRetryQueue}
+              >
+                {(labels.timetable_retry_badge ?? 'Unsent (%{count})').replace('%{count}', String(retryQueueCount))}
+              </button>
+            ) : null}
+            {onStartFocus ? (
+              <button
+                type="button"
+                className="rk-timetable-control-btn"
+                disabled={unrecordedIssueIds.length === 0}
+                onClick={onOpenBulkRecordingPopover}
+              >
+                {bulkRecordLabel}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="rk-timetable-control-btn"
+              onClick={() => onClearUnclosed(closedIssueIds)}
+            >
+              {labels.timetable_exec_clear_unclosed ?? 'Clear open slots'}
+            </button>
             <button
               type="button"
               className="rk-btn rk-btn-labeled"
               onClick={onBack}
               aria-label={labels.timetable_exec_back ?? 'Kanban'}
             >
-              <span className="rk-icon" aria-hidden="true">arrow_back</span>
+              <span className="rk-icon" aria-hidden="true">view_kanban</span>
               <span className="rk-btn-label">{labels.timetable_exec_back ?? 'Kanban'}</span>
             </button>
-            <h2 className="rk-timetable-exec-title">{labels.timetable_exec_title ?? "Today's Execution"}</h2>
-          </div>
 
-          {isFocusRunning ? (
-            <div
-              className={`rk-timetable-exec-timer-bar is-focus${isOverdue ? ' is-overdue' : ''}`}
-              role="status"
-              data-testid="timetable-timer-bar"
-              data-mode="focus"
-              data-overdue={isOverdue ? 'true' : 'false'}
-            >
-              <span aria-hidden="true">▶</span>
-              <span className="rk-timetable-timer-subject">{activeIssueTitle}</span>
-              <span className="rk-timetable-timer-clock">{formatElapsedClock(elapsedSeconds)}</span>
-              {isOverdue ? (
-                <button
-                  type="button"
-                  className="rk-timetable-timer-action is-overdue"
-                  onClick={onExtendActive}
-                >
-                  {labels.timetable_timer_extend_15 ?? '+15 min'}
-                </button>
-              ) : null}
-              <button type="button" className="rk-timetable-timer-action" onClick={onStopTimer}>
-                {labels.timetable_timer_stop ?? 'Stop'}
-              </button>
-              <button
-                type="button"
-                className="rk-timetable-timer-action"
-                onClick={() => onOpenCompletePopover(activeTimer.issueId ?? undefined)}
-              >
-                {labels.timetable_timer_complete ?? 'Complete'}
-              </button>
-            </div>
-          ) : isInterruptionRunning ? (
-            <div
-              className="rk-timetable-exec-timer-bar is-interruption"
-              role="status"
-              data-testid="timetable-timer-bar"
-              data-mode="light_interruption"
-            >
-              <span aria-hidden="true">⚡</span>
-              <span className="rk-timetable-timer-subject">{activeIssueTitle}</span>
-              <span className="rk-timetable-timer-clock">{formatElapsedClock(elapsedSeconds)}</span>
-              {activeTimer.returnIssueId !== null ? (
-                <button
-                  type="button"
-                  className="rk-timetable-timer-action"
-                  onClick={() => onOpenLightInterruptPopover('light_interruption_return')}
-                >
-                  ↩ {(labels.timetable_timer_return_to ?? 'Return to #%{id}').replace('%{id}', String(activeTimer.returnIssueId))}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="rk-timetable-timer-action"
-                onClick={() => onOpenLightInterruptPopover('light_interruption_stop')}
-              >
-                {labels.timetable_timer_stop ?? 'Stop'}
-              </button>
-            </div>
-          ) : isHeavyRunning ? (
-            <div
-              className="rk-timetable-exec-timer-bar is-interruption"
-              role="status"
-              data-testid="timetable-timer-bar"
-              data-mode="heavy_interruption"
-            >
-              <span aria-hidden="true">🔥</span>
-              <span className="rk-timetable-timer-subject">{activeIssueTitle}</span>
-              <span className="rk-timetable-timer-clock">{formatElapsedClock(elapsedSeconds)}</span>
-              {activeTimer.returnIssueId !== null ? (
-                <button
-                  type="button"
-                  className="rk-timetable-timer-action"
-                  onClick={onReturnFromHeavyInterrupt}
-                >
-                  ↩ {(labels.timetable_timer_return_to ?? 'Return to #%{id}').replace('%{id}', String(activeTimer.returnIssueId))}
-                </button>
-              ) : null}
-              <button type="button" className="rk-timetable-timer-action" onClick={onStopTimer}>
-                {labels.timetable_timer_stop ?? 'Stop'}
-              </button>
-              <button
-                type="button"
-                className="rk-timetable-timer-action"
-                onClick={() => onOpenCompletePopover(activeTimer.issueId ?? undefined)}
-              >
-                {labels.timetable_timer_complete ?? 'Complete'}
-              </button>
-            </div>
-          ) : (
-            <div
-              className="rk-timetable-exec-timer-bar"
-              role="status"
-              data-testid="timetable-timer-bar"
-              data-mode="idle"
-            >
-              <span className="rk-icon" aria-hidden="true">timer_off</span>
-              <span>{labels.timetable_exec_timer_idle ?? 'Timer stopped'}</span>
-            </div>
-          )}
+            <span className="rk-timetable-header-divider" aria-hidden="true" />
 
-          <div className="rk-timetable-exec-header-right">
             {onStartLightInterrupt ? (
               <button
                 type="button"
-                className="rk-btn rk-btn-labeled"
+                className="rk-btn rk-timetable-icon-btn is-lightning"
                 onClick={onStartLightInterrupt}
                 aria-label={labels.timetable_timer_light_interrupt ?? 'Light interruption'}
                 title={labels.timetable_timer_light_interrupt ?? 'Light interruption'}
               >
-                <span aria-hidden="true">⚡</span>
-                <span className="rk-btn-label">{labels.timetable_timer_light_interrupt ?? 'Light interruption'}</span>
+                <span className="rk-icon" aria-hidden="true">bolt</span>
               </button>
             ) : null}
             {onSubmitHeavyInterrupt ? (
               <div className="rk-timetable-heavy-menu-wrap">
                 <button
                   type="button"
-                  className="rk-btn rk-btn-labeled"
+                  className="rk-btn rk-timetable-icon-btn"
+                  aria-label={labels.timetable_heavy_create_trigger ?? '+ Report interruption'}
+                  title={labels.timetable_heavy_create_trigger ?? '+ Report interruption'}
                   aria-expanded={heavyMenuOpen}
                   aria-haspopup="menu"
                   onClick={() => setHeavyMenuOpen((value) => !value)}
                 >
-                  <span className="rk-btn-label">{labels.timetable_heavy_create_trigger ?? '+ Report interruption'} ▾</span>
+                  <span className="rk-icon" aria-hidden="true">add</span>
                 </button>
                 {heavyMenuOpen ? (
                   <div className="rk-timetable-heavy-menu" role="menu">
@@ -436,22 +443,12 @@ export function TimetableExecutionView({
             ) : null}
             <button
               type="button"
-              className="rk-btn rk-btn-labeled"
+              className="rk-btn rk-timetable-icon-btn"
               onClick={onOpenSettings}
               aria-label={labels.display_settings ?? 'Display settings'}
               title={labels.display_settings ?? 'Display settings'}
             >
               <span className="rk-icon" aria-hidden="true">tune</span>
-              <span className="rk-btn-label">{labels.display_settings ?? 'Display settings'}</span>
-            </button>
-            <button
-              type="button"
-              className="rk-btn"
-              onClick={onOpenHelp}
-              aria-label={labels.help ?? 'Help'}
-              title={labels.help ?? 'Help'}
-            >
-              <span className="rk-icon" aria-hidden="true">help_outline</span>
             </button>
           </div>
         </header>
@@ -551,15 +548,17 @@ export function TimetableExecutionView({
         </div>
       ) : null}
 
-      <div className="rk-timetable-pane-bar">
-        <div className="rk-timetable-pane-bar-left" aria-label={targetColumnLabel}>
-          <div className="rk-timetable-pane-header">
+      <TimetableCanvasBoard
+        data={data}
+        leftIssues={displayedLeftIssues}
+        leftColumns={leftColumns}
+        leftPaneWidth={effectiveLeftPaneWidth}
+        leftPaneHeaderAriaLabel={targetColumnLabel}
+        leftPaneHeader={(
+          <>
             <span className="rk-timetable-pane-title">
               {targetColumnLabel} ({leftPaneIssues.length})
             </span>
-          </div>
-
-          <div className="rk-timetable-left-controls">
             <button
               type="button"
               className={`rk-timetable-control-btn${unplacedOnly ? ' is-active' : ''}`}
@@ -568,106 +567,140 @@ export function TimetableExecutionView({
             >
               {labels.timetable_exec_unplaced_only ?? 'Unplaced only'}
             </button>
-            <button
-              type="button"
-              className={`rk-timetable-control-btn${pickerOpen ? ' is-active' : ''}`}
-              aria-expanded={pickerOpen}
-              onClick={() => setPickerOpen((value) => !value)}
-            >
-              {labels.timetable_exec_add_from_other ?? '+ Add from other columns'}
-            </button>
-          </div>
-
-          {pickerOpen ? (
-            <div className="rk-timetable-picker" role="region" aria-label={labels.timetable_exec_add_picker_title ?? 'Add parent issue (today only)'}>
-              <div className="rk-timetable-picker-head">
-                <span>{labels.timetable_exec_add_picker_title ?? 'Add parent issue (today only)'}</span>
-                <button
-                  type="button"
-                  className="rk-timetable-slot-remove"
-                  aria-label={labels.close ?? 'Close'}
-                  onClick={() => setPickerOpen(false)}
-                >
-                  ×
-                </button>
-              </div>
-              {addableIssues.length === 0 ? (
-                <div className="rk-timetable-empty">{labels.timetable_exec_add_picker_empty ?? 'No other open parent issues available.'}</div>
-              ) : (
-                addableIssues.map((issue) => (
-                  <button
-                    key={issue.id}
-                    type="button"
-                    className="rk-timetable-picker-item"
-                    onClick={() => {
-                      onAddExtraIssue(issue.id);
-                      setPickerOpen(false);
-                    }}
-                  >
-                    <span>#{issue.id} {issue.subject}</span>
-                    <span className="rk-timetable-badge">{columnById.get(issue.status_id)?.name ?? ''}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          ) : null}
-        </div>
-
-        <div className="rk-timetable-pane-bar-right">
-          <div className="rk-timetable-pane-header">
-            <span className="rk-timetable-pane-title">
-              {labels.timetable_exec_timeline_title ?? "Today's Timeline (09:00–18:00)"}
-            </span>
-            <div className="rk-timetable-timeline-meta">
-              <span className="rk-timetable-date-label">{today}</span>
-              {retryQueueCount > 0 && onOpenRetryQueue ? (
-                <button
-                  type="button"
-                  className="rk-timetable-control-btn rk-timetable-retry-badge"
-                  onClick={onOpenRetryQueue}
-                >
-                  {(labels.timetable_retry_badge ?? 'Unsent (%{count})').replace('%{count}', String(retryQueueCount))}
-                </button>
-              ) : null}
-              {onStartFocus ? (
-                <button
-                  type="button"
-                  className="rk-timetable-control-btn"
-                  disabled={unrecordedIssueIds.length === 0}
-                  onClick={onOpenBulkRecordingPopover}
-                >
-                  {bulkRecordLabel}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="rk-timetable-control-btn"
-                onClick={() => onClearUnclosed(closedIssueIds)}
-              >
-                {labels.timetable_exec_clear_unclosed ?? 'Clear open slots'}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <TimetableCanvasBoard
-        data={data}
-        leftIssues={displayedLeftIssues}
+          </>
+        )}
         dailyState={dailyState}
         fixedBands={fixedBands}
         closedIssueIds={closedIssueIds}
         expandedIssueIds={expandedIssueIds}
+        busyIssueIds={busyIssueIds}
         labels={labels}
         fontSize={fontSize}
         cardDisplayMode={cardDisplayMode}
         colorTheme={colorTheme}
+        snapMinutes={resolveSnapMinutes(settings.snapMinutes)}
         onToggleSubtasks={toggleSubtasks}
         onPlaceOrMoveSlot={onPlaceOrMoveSlot}
         onResizeSlot={onResizeSlot}
         onRemoveSlot={onRemoveSlot}
         onStartFocus={onStartFocus}
+        onPreviewLeftPaneWidth={setPreviewLeftPaneWidth}
+        onChangeLeftPaneWidth={onChangeLeftPaneWidth}
+        onView={onView}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onPriorityClick={onPriorityClick}
+        onDateClick={onDateClick}
+        onProgressClick={onProgressClick}
+        onSubtaskToggle={onSubtaskToggle}
       />
+
+      {isTimerRunning ? (
+        <aside
+          className={`rk-work-timer rk-work-timer-running rk-timetable-floating-timer ${
+            isFocusRunning
+              ? `is-focus${isOverdue ? ' is-overdue' : ''}`
+              : 'is-interruption'
+          }`}
+          role="status"
+          aria-label={labels.work_timer ?? 'Work timer'}
+          data-testid="timetable-timer-bar"
+          data-mode={activeTimer.mode}
+          data-overdue={isFocusRunning ? (isOverdue ? 'true' : 'false') : undefined}
+        >
+          <div className="rk-work-timer-status-icon">
+            {isFocusRunning ? (
+              <WorkTimerIcon state="running" />
+            ) : (
+              <span aria-hidden="true">{isInterruptionRunning ? '⚡' : '🔥'}</span>
+            )}
+          </div>
+          <div className="rk-work-timer-details">
+            <strong className="rk-work-timer-subject" title={activeIssueTitle}>
+              {activeIssueTitle}
+            </strong>
+            <div className="rk-work-timer-time">
+              <span className={isFocusRunning && isOverdue ? 'rk-work-timer-overrun' : 'rk-work-timer-remaining'}>
+                {formatElapsedClock(elapsedSeconds)}
+              </span>
+            </div>
+          </div>
+          <div className="rk-work-timer-actions">
+            {isFocusRunning ? (
+              <>
+                {isOverdue ? (
+                  <button
+                    type="button"
+                    className="rk-timer-button rk-timer-button-dark-secondary"
+                    onClick={onExtendActive}
+                  >
+                    {labels.timetable_timer_extend_15 ?? '+15 min'}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="rk-timer-button rk-timer-button-danger"
+                  onClick={onStopTimer}
+                >
+                  {labels.timetable_timer_stop ?? 'Stop'}
+                </button>
+                <button
+                  type="button"
+                  className="rk-timer-button rk-timer-button-dark-secondary"
+                  onClick={() => onOpenCompletePopover(activeTimer.issueId ?? undefined)}
+                >
+                  {labels.timetable_timer_complete ?? 'Complete'}
+                </button>
+              </>
+            ) : isInterruptionRunning ? (
+              <>
+                {activeTimer.returnIssueId !== null ? (
+                  <button
+                    type="button"
+                    className="rk-timer-button rk-timer-button-dark-secondary"
+                    onClick={() => onOpenLightInterruptPopover('light_interruption_return')}
+                  >
+                    ↩ {(labels.timetable_timer_return_to ?? 'Return to #%{id}').replace('%{id}', String(activeTimer.returnIssueId))}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="rk-timer-button rk-timer-button-danger"
+                  onClick={() => onOpenLightInterruptPopover('light_interruption_stop')}
+                >
+                  {labels.timetable_timer_stop ?? 'Stop'}
+                </button>
+              </>
+            ) : (
+              <>
+                {activeTimer.returnIssueId !== null ? (
+                  <button
+                    type="button"
+                    className="rk-timer-button rk-timer-button-dark-secondary"
+                    onClick={onReturnFromHeavyInterrupt}
+                  >
+                    ↩ {(labels.timetable_timer_return_to ?? 'Return to #%{id}').replace('%{id}', String(activeTimer.returnIssueId))}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="rk-timer-button rk-timer-button-danger"
+                  onClick={onStopTimer}
+                >
+                  {labels.timetable_timer_stop ?? 'Stop'}
+                </button>
+                <button
+                  type="button"
+                  className="rk-timer-button rk-timer-button-dark-secondary"
+                  onClick={() => onOpenCompletePopover(activeTimer.issueId ?? undefined)}
+                >
+                  {labels.timetable_timer_complete ?? 'Complete'}
+                </button>
+              </>
+            )}
+          </div>
+        </aside>
+      ) : null}
 
       {rolloverVisible && rolloverSummary ? (
         <TimetableRolloverModal

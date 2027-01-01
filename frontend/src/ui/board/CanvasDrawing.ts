@@ -1478,7 +1478,7 @@ export function readTheme(container: HTMLDivElement | null, colorTheme?: KanbanC
   };
 }
 
-function calculateDueDateState(dateStr: string): 'overdue' | 'near' | 'normal' {
+export function calculateDueDateState(dateStr: string): 'overdue' | 'near' | 'normal' {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const due = new Date(dateStr);
@@ -1583,9 +1583,11 @@ function drawBadge(
 export {
   drawTimetableCard,
   drawTimetableSlotCard,
+  resolveTimetableVisualPalette,
   type TimetableCardDrawOptions,
   type TimetableCardHitRects,
   type TimetableCardTimerMode,
   type TimetableSlotCardHitRects,
   type TimetableSlotCardOptions,
+  type TimetableVisualPalette,
 } from './TimetableCardDrawing';

@@ -3,6 +3,7 @@ import { createEmptyTimetableDailyState } from './defaults';
 import { placeOrMoveSlot } from './domain';
 import {
   buildHeavyInterruptDefaultSubject,
+  canStartFocusTimer,
   completeLightInterruption,
   discardIssueTimeLog,
   extendActiveSlot,
@@ -158,5 +159,14 @@ describe('timetable log recording, extension, and overdue checks', () => {
     const ts = new Date(2026, 4, 3, 9, 5, 0).getTime();
     expect(buildHeavyInterruptDefaultSubject(' [Outage] ', ts)).toBe('[Outage] 05/03 09:05');
     expect(buildHeavyInterruptDefaultSubject('   ', ts)).toBe('05/03 09:05');
+  });
+
+  it('allows starting focus timer only when the issue is placed on the timeline', () => {
+    const empty = createEmptyTimetableDailyState('2026-05-01', 0);
+    expect(canStartFocusTimer(empty, 10)).toBe(false);
+
+    const placed = placeOrMoveSlot(empty, 10, 600, 30, 100);
+    expect(canStartFocusTimer(placed, 10)).toBe(true);
+    expect(canStartFocusTimer(placed, 20)).toBe(false);
   });
 });

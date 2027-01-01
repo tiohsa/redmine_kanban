@@ -31,6 +31,7 @@ import { useTimetableSettings } from '../application/timetable/useTimetableSetti
 import { useTimetableDailyState } from '../application/timetable/useTimetableDailyState';
 import { useTimetableFocusTimer } from '../application/timetable/useTimetableFocusTimer';
 import { useTimetableRetryQueue } from '../application/timetable/useTimetableRetryQueue';
+import { useTimetableSlotNotifications } from '../application/timetable/useTimetableSlotNotifications';
 import { TimetableSettingsModal } from './timetable/TimetableSettingsModal';
 import { TimetableExecutionView } from './timetable/TimetableExecutionView';
 import { TimetableRetryQueueModal } from './timetable/TimetableRetryQueueModal';
@@ -142,7 +143,7 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
   const setDatePopup = dialogs.setDatePopup;
   const repositionDatePopup = useCallback(() => {
     setDatePopup((previous) => {
-      if (!previous || previous.offscreen) return previous;
+      if (!previous || previous.offscreen || !previous.boardPoint) return previous;
       const position = boardRef.current?.dateAnchorPosition(previous.boardPoint);
       if (!position) return { ...previous, offscreen: true };
       if (position.x === previous.x && position.y === previous.y) return previous;
@@ -203,6 +204,10 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     sortConfig,
   });
 
+  const timetableFilteredIssueIds = useMemo(
+    () => (presentation ? new Set(presentation.issues.map((issue) => issue.id)) : undefined),
+    [presentation],
+  );
   const canMove = Boolean(data) && (presentation?.issues ?? []).some((issue) => issue.permissions?.can_move);
   const selectedProjectIds = useMemo(
     () => (filters.projectIds.length > 0 ? filters.projectIds : presentationData?.meta.project_id ? [presentationData.meta.project_id] : []),
@@ -246,6 +251,7 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     dataUrl,
     userId: currentUserId,
     today: dateAnchor,
+    snapMinutes: timetableSettings.settings.snapMinutes,
   });
   const timetableRetryQueue = useTimetableRetryQueue({
     dataUrl,
@@ -256,6 +262,26 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     const entity = (data?.entities ?? []).find((item) => item.id === issueId);
     return entity ? `#${entity.id} ${entity.subject}` : `#${issueId}`;
   }, [data?.entities]);
+  const timetableClosedIssueIds = useMemo(() => {
+    const columnClosedById = new Map<number, boolean>();
+    for (const column of data?.columns ?? []) {
+      columnClosedById.set(column.id, column.is_closed);
+    }
+    const closed = new Set<number>();
+    for (const entity of data?.entities ?? []) {
+      if (entity.is_closed || entity.status_is_closed || columnClosedById.get(entity.status_id)) {
+        closed.add(entity.id);
+      }
+    }
+    return closed;
+  }, [data?.columns, data?.entities]);
+  useTimetableSlotNotifications({
+    dailyState: timetableDaily.state,
+    today: dateAnchor,
+    closedIssueIds: timetableClosedIssueIds,
+    labels: toolbarData.labels,
+    resolveIssueLabel: resolveTimetableIssueLabel,
+  });
   const transitionTimetableStatus = useCallback(async (issueId: number, statusId: number): Promise<boolean> => {
     if (!data) return false;
     const issue = findIssueForAction(data, issueId);
@@ -388,6 +414,8 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
           today={dateAnchor}
           settings={timetableSettings.settings}
           dailyState={timetableDaily.state}
+          filteredIssueIds={timetableFilteredIssueIds}
+          sortConfig={sortConfig}
           fontSize={fontSize}
           cardDisplayMode={cardDisplayMode}
           colorTheme={colorTheme}
@@ -410,12 +438,28 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
           onStartRolloverRecording={() => timetableTimer.startRolloverRecording(rolloverSnapshot.now)}
           onBack={() => setViewMode('board')}
           onOpenSettings={() => setTimetableSettingsOpen(true)}
-          onOpenHelp={() => dialogs.setHelpOpen(true)}
           onPlaceOrMoveSlot={timetableDaily.placeOrMove}
           onResizeSlot={timetableDaily.resize}
           onRemoveSlot={timetableDaily.remove}
           onClearUnclosed={timetableDaily.clearUnclosed}
-          onAddExtraIssue={timetableDaily.addExtraIssue}
+          onChangeLeftPaneWidth={timetableSettings.updateLeftPaneWidth}
+          busyIssueIds={actions.busyIssueIds}
+          onView={dialogs.openView}
+          onEdit={dialogs.openEdit}
+          onDelete={actions.requestDelete}
+          onSubtaskToggle={actions.toggleSubtask}
+          onPriorityClick={(issueId, currentPriorityId, x, y, source) => {
+            if (!data) return;
+            dialogs.setPriorityPopup({ issueId, currentId: currentPriorityId, x, y, restoreFocusTo: source ?? document.querySelector<HTMLElement>('.rk-timetable-canvas') });
+          }}
+          onDateClick={(issueId, currentDate, x, y, source) => {
+            if (!data) return;
+            dialogs.setDatePopup({ issueId, currentDate, x, y, restoreFocusTo: source ?? document.querySelector<HTMLElement>('.rk-timetable-canvas'), openingId: ++datePopupOpeningId.current });
+          }}
+          onProgressClick={(issueId, currentDoneRatio, x, y, source) => {
+            if (!data) return;
+            dialogs.setProgressPopup({ issueId, currentDoneRatio, x, y, restoreFocusTo: source ?? document.querySelector<HTMLElement>('.rk-timetable-canvas') });
+          }}
           onClearFeedback={timetableTimer.clearFeedback}
           onStartFocus={timetableTimer.startFocus}
           onStopTimer={timetableTimer.stopTimer}
@@ -785,7 +829,7 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
           offscreen={dialogs.datePopup.offscreen}
           value={dialogs.datePopup.currentDate}
           labels={data.labels}
-          restoreFocusTo={document.querySelector<HTMLElement>('.rk-canvas')}
+          restoreFocusTo={dialogs.datePopup.restoreFocusTo ?? document.querySelector<HTMLElement>('.rk-canvas')}
           onClose={() => dialogs.setDatePopup(null)}
           onCommit={async (newDate) => {
             const popup = dialogs.datePopup;
