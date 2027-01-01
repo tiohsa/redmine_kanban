@@ -1,15 +1,8 @@
 const { test, expect } = require('@playwright/test');
+const { loginAs } = require('../helpers/kanban');
 
 const projectPath = (baseURL) => `${baseURL}/projects/kanban-native`;
 const subjectPrefix = 'Kanban E2E move overlap ';
-
-async function login(page, baseURL) {
-  await page.goto(`${baseURL}/login`);
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill(process.env.REDMINE_PASSWORD || 'admin1234');
-  await page.getByRole('button', { name: /login|sign in/i }).click();
-  await page.waitForURL((url) => !url.pathname.endsWith('/login'));
-}
 
 async function openIssueAndReturnPosition(page, issueId, columnIndex) {
   const canvas = page.locator('canvas.rk-canvas');
@@ -49,7 +42,7 @@ async function dragStatus(page, issuePosition, canvasBox, targetColumnIndex) {
 test('overlapping filtered moves reconcile once after both server responses settle', async ({ page, baseURL }) => {
   const root = baseURL || process.env.REDMINE_BASE_URL || 'http://127.0.0.1:3002';
   const project = projectPath(root);
-  await login(page, root);
+  await loginAs(page, root);
 
   const initialResponse = await page.request.get(`${project}/kanban/data?board_entity_limit=5000`);
   expect(initialResponse.ok()).toBeTruthy();

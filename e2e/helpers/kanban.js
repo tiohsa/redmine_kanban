@@ -1,7 +1,29 @@
 const DEFAULT_PASSWORD = process.env.REDMINE_PASSWORD || 'admin1234';
+const TRANSIENT_NAV_ABORT_PATTERN = /ERR_ABORTED|frame was detached|Navigation interrupted/i;
+const MAX_LOGIN_GOTO_RETRIES = 1;
+
+function isTransientNavigationAbort(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return TRANSIENT_NAV_ABORT_PATTERN.test(message);
+}
+
+async function gotoLoginWithRetry(page, baseURL) {
+  const loginUrl = `${baseURL}/login`;
+  for (let attempt = 0; attempt <= MAX_LOGIN_GOTO_RETRIES; attempt += 1) {
+    try {
+      await page.goto(loginUrl, { waitUntil: 'domcontentloaded' });
+      return;
+    } catch (error) {
+      if (attempt < MAX_LOGIN_GOTO_RETRIES && isTransientNavigationAbort(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+}
 
 async function loginAs(page, baseURL, username = 'admin', password = DEFAULT_PASSWORD) {
-  await page.goto(`${baseURL}/login`);
+  await gotoLoginWithRetry(page, baseURL);
   await page.locator('#username').fill(username);
   await page.locator('#password').fill(password);
   await page.getByRole('button', { name: /login|sign in/i }).click();
