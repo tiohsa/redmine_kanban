@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { loginAs } = require('../helpers/kanban');
 
 async function openBoard(page, baseURL) {
   // Observe public Canvas drawing calls in the test browser to locate the
@@ -26,10 +27,7 @@ async function openBoard(page, baseURL) {
       return fillText.call(this, value, x, y, ...rest);
     };
   });
-  await page.goto(`${baseURL}/login`);
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill(process.env.REDMINE_PASSWORD || 'admin1234');
-  await page.getByRole('button', { name: /login|sign in/i }).click();
+  await loginAs(page, baseURL);
   await page.goto(`${baseURL}/projects/ecookbook/kanban`);
   await expect(page.locator('.rk-canvas')).toBeVisible();
 }

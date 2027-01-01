@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { dragOnCanvas } = require('../helpers/kanban');
+const { dragOnCanvas, loginAs } = require('../helpers/kanban');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -9,14 +9,6 @@ function nativeProjectIdentifier() {
 
 function nativeProjectPath(baseURL) {
   return `${baseURL}/projects/${nativeProjectIdentifier()}`;
-}
-
-async function adminLogin(page, baseURL) {
-  await page.goto(`${baseURL}/login`);
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill(process.env.REDMINE_PASSWORD || 'admin1234');
-  await page.getByRole('button', { name: /login|sign in/i }).click();
-  await page.waitForURL(url => !url.pathname.endsWith('/login'));
 }
 
 async function boardSnapshot(page, baseURL, limit = 5000, subjectQuery) {
@@ -87,7 +79,7 @@ async function removeIssuesWithSubjectPrefix(page, baseURL, prefix) {
 test('native iframe edit converges to one authoritative complete snapshot', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
   const projectPath = nativeProjectPath(redmineBase);
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   await page.goto(`${projectPath}/kanban`);
   await expect(page.locator('.rk-canvas-board')).toBeVisible();
 
@@ -142,7 +134,7 @@ test('native create at the admission limit leaves the board without a stale comp
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
   const projectPath = nativeProjectPath(redmineBase);
   const subjectPrefix = 'Kanban E2E native create ';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   await removeIssuesWithSubjectPrefix(page, redmineBase, subjectPrefix);
   await removeIssuesWithSubjectPrefix(page, redmineBase, 'Time Entry operation E2E ');
   await page.goto(`${projectPath}/kanban`);
@@ -184,7 +176,7 @@ test('native create at the admission limit leaves the board without a stale comp
 
 test('timeEntryOnClose saves the target issue through the shared native dialog', async ({ page, baseURL }) => {
   const root = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, root);
+  await loginAs(page, root);
   await page.goto(`${nativeProjectPath(root)}/kanban`);
   const { payload } = await boardSnapshot(page, root);
   const open = payload.columns.find(column => !column.is_closed);

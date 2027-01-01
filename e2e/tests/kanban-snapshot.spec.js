@@ -1,15 +1,9 @@
 const { test, expect } = require('@playwright/test');
-
-async function adminLogin(page, baseURL) {
-  await page.goto(`${baseURL}/login`);
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill('admin1234');
-  await page.getByRole('button', { name: /login|sign in/i }).click();
-}
+const { loginAs } = require('../helpers/kanban');
 
 test('board API returns a complete bounded flat snapshot without pagination controls', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   const response = await page.request.get(`${redmineBase}/projects/ecookbook/kanban/data?board_entity_limit=1500`);
   expect(response.ok()).toBeTruthy();
   const payload = await response.json();
@@ -26,7 +20,7 @@ test('board API returns a complete bounded flat snapshot without pagination cont
 
 test('board API rejects an over-limit snapshot without returning partial entities', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   const response = await page.request.get(`${redmineBase}/projects/ecookbook/kanban/data?board_entity_limit=1`);
   expect(response.status()).toBe(422);
   const payload = await response.json();
