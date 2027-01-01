@@ -4,16 +4,21 @@ import type { BoardData, BoardIssueEntity, Issue, Subtask } from '../../model/bo
 import { buildTrackerCatalog } from '../../model/issue/issue';
 import {
   DEFAULT_TIMELINE_SNAP_MINUTES,
-  TIMELINE_END_MINUTES,
   TIMELINE_START_MINUTES,
 } from '../../model/timetable/defaults';
-import { resolveSnapMinutes } from '../../model/timetable/domain';
+import {
+  DEFAULT_TIMELINE_RANGE,
+  filterBandsWithinRange,
+  filterSlotsWithinRange,
+  resolveSnapMinutes,
+} from '../../model/timetable/domain';
 import {
   computeTimelineSlotLayout,
   formatMinutesAsTime,
+  formatDropTimeBadge,
   formatSlotTimeRange,
 } from '../../model/timetable/layout';
-import type { FixedBand, TimetableDailyState } from '../../model/timetable/types';
+import type { FixedBand, TimelineRange, TimetableDailyState } from '../../model/timetable/types';
 import type { CardDisplayMode, KanbanColorTheme } from '../useKanbanPreferences';
 import { roundedRect } from '../board/canvasGeometry';
 import {
@@ -42,7 +47,7 @@ import {
   LEFT_PANE_WIDTH,
   minutesToTimelineY,
   PIXELS_PER_MINUTE,
-  TIMELINE_MINUTES_SPAN,
+  timelineMinutesSpan,
   type TimetableCanvasGeometry,
   type TimetableHitSnapshot,
   type TimetableLeftColumnInput,
@@ -64,14 +69,66 @@ import { resolveLeftPaneWidth } from '../../model/timetable/domain';
 const FALLBACK_CANVAS_WIDTH = 960;
 const FALLBACK_CANVAS_HEIGHT = 640;
 const FONT_FAMILY = "'DM Sans Variable', 'Noto Sans JP Variable', sans-serif";
-const HOUR_TICKS = Array.from(
-  { length: Math.floor(TIMELINE_MINUTES_SPAN / 60) + 1 },
-  (_, index) => TIMELINE_START_MINUTES + index * 60,
-);
-const HALF_HOUR_TICKS = Array.from(
-  { length: Math.floor(TIMELINE_MINUTES_SPAN / 60) },
-  (_, index) => TIMELINE_START_MINUTES + index * 60 + 30,
-);
+
+function buildHourTicks(range: TimelineRange): number[] {
+  return Array.from(
+    { length: Math.floor(timelineMinutesSpan(range) / 60) + 1 },
+    (_, index) => range.startMinutes + index * 60,
+  );
+}
+
+function buildHalfHourTicks(range: TimelineRange): number[] {
+  return Array.from(
+    { length: Math.floor(timelineMinutesSpan(range) / 60) },
+    (_, index) => range.startMinutes + index * 60 + 30,
+  );
+}
+
+const INDICATOR_TEXT_COLOR = '#ffffff';
+const INDICATOR_EDGE_MARGIN = 4;
+
+function drawDropTimeIndicator(
+  ctx: CanvasRenderingContext2D,
+  params: { startLabel: string; badgeLabel: string; railCenterX: number; y: number; color: string },
+): void {
+  const { startLabel, badgeLabel, railCenterX, y, color } = params;
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.font = `600 12px ${FONT_FAMILY}`;
+  const labelHeight = 24;
+  const labelWidth = ctx.measureText(startLabel).width + 20;
+  const labelX = railCenterX - labelWidth / 2;
+  ctx.fillStyle = color;
+  roundedRect(ctx, labelX, y - labelHeight / 2, labelWidth, labelHeight, labelHeight / 2);
+  ctx.fill();
+  ctx.fillStyle = INDICATOR_TEXT_COLOR;
+  ctx.textAlign = 'center';
+  ctx.fillText(startLabel, railCenterX, y + 0.5);
+
+  ctx.font = `600 14px ${FONT_FAMILY}`;
+  const badgeHeight = 30;
+  const iconSize = 16;
+  const badgeWidth = ctx.measureText(badgeLabel).width + iconSize + 36;
+  const badgeX = Math.max(INDICATOR_EDGE_MARGIN, labelX - 4 - badgeWidth);
+  ctx.fillStyle = color;
+  roundedRect(ctx, badgeX, y - badgeHeight / 2, badgeWidth, badgeHeight, 8);
+  ctx.fill();
+
+  const iconX = badgeX + 12 + iconSize / 2;
+  ctx.strokeStyle = INDICATOR_TEXT_COLOR;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(iconX, y, iconSize / 2, 0, Math.PI * 2);
+  ctx.moveTo(iconX, y - 4);
+  ctx.lineTo(iconX, y);
+  ctx.lineTo(iconX + 3, y + 2);
+  ctx.stroke();
+
+  ctx.fillStyle = INDICATOR_TEXT_COLOR;
+  ctx.textAlign = 'left';
+  ctx.fillText(badgeLabel, badgeX + 12 + iconSize + 8, y + 0.5);
+  ctx.restore();
+}
 
 type Props = {
   data: BoardData;
@@ -95,6 +152,7 @@ type Props = {
   cardDisplayMode?: CardDisplayMode;
   colorTheme?: KanbanColorTheme;
   snapMinutes?: number;
+  timelineRange?: TimelineRange;
   onToggleSubtasks: (issueId: number) => void;
   onPlaceOrMoveSlot: (issueId: number, startMinutes: number, durationMinutes?: number) => void;
   onResizeSlot: (issueId: number, nextDurationMinutes: number) => void;
@@ -204,6 +262,7 @@ export function TimetableCanvasBoard({
   cardDisplayMode = 'standard',
   colorTheme = 'light',
   snapMinutes = DEFAULT_TIMELINE_SNAP_MINUTES,
+  timelineRange = DEFAULT_TIMELINE_RANGE,
   onToggleSubtasks,
   onPlaceOrMoveSlot,
   onResizeSlot,
@@ -327,9 +386,17 @@ export function TimetableCanvasBoard({
     return set;
   }, [dailyState.dailyLogs]);
 
+  const visibleSlots = useMemo(
+    () => filterSlotsWithinRange(dailyState.slots, timelineRange),
+    [dailyState.slots, timelineRange],
+  );
+  const visibleBands = useMemo(
+    () => filterBandsWithinRange(fixedBands, timelineRange),
+    [fixedBands, timelineRange],
+  );
   const slotLayoutItems = useMemo(
-    () => computeTimelineSlotLayout(dailyState.slots),
-    [dailyState.slots],
+    () => computeTimelineSlotLayout(visibleSlots),
+    [visibleSlots],
   );
 
   const draw = useCallback(() => {
@@ -350,15 +417,15 @@ export function TimetableCanvasBoard({
     const theme = readTheme(hostRef.current, colorTheme);
     const palette = resolveTimetableVisualPalette(theme, colorTheme);
     const pointerState = pointerRef.current;
-    const effectiveSlots = pointerState.phase === 'resizing' && dailyState.slots[String(pointerState.issueId)]
+    const effectiveSlots = pointerState.phase === 'resizing' && visibleSlots[String(pointerState.issueId)]
       ? {
-        ...dailyState.slots,
+        ...visibleSlots,
         [String(pointerState.issueId)]: {
-          ...dailyState.slots[String(pointerState.issueId)],
+          ...visibleSlots[String(pointerState.issueId)],
           durationMinutes: pointerState.previewDurationMinutes,
         },
       }
-      : dailyState.slots;
+      : visibleSlots;
 
     const measureSubjectLines = createSubjectLineMeasurer(ctx);
 
@@ -381,6 +448,7 @@ export function TimetableCanvasBoard({
       cardDisplayMode,
       currentProjectId: data.meta.project_id,
       measureSubjectLines,
+      timelineRange,
     });
     geometryRef.current = geometry;
 
@@ -470,7 +538,7 @@ export function TimetableCanvasBoard({
               fontSize,
               cardDisplayMode,
               {
-                placed: Boolean(dailyState.slots[String(item.issue.id)]),
+                placed: Boolean(visibleSlots[String(item.issue.id)]),
                 activeTimerMode: activeTimerModeFor(dailyState, item.issue.id),
                 unrecordedLabel: unrecordedSeconds > 0 ? formatUnrecordedLabel(unrecordedSeconds, labels) : null,
                 showPlayButton: false,
@@ -515,7 +583,7 @@ export function TimetableCanvasBoard({
           fontSize,
           cardDisplayMode,
           {
-            placed: Boolean(dailyState.slots[String(item.issue.id)]),
+            placed: Boolean(visibleSlots[String(item.issue.id)]),
             activeTimerMode: activeTimerModeFor(dailyState, item.issue.id),
             unrecordedLabel: unrecordedSeconds > 0 ? formatUnrecordedLabel(unrecordedSeconds, labels) : null,
             showPlayButton: false,
@@ -572,8 +640,8 @@ export function TimetableCanvasBoard({
     const dropX = geometry.dropzoneRect.x;
     const dropW = geometry.dropzoneRect.width;
 
-    for (const minutes of HALF_HOUR_TICKS) {
-      const y = Math.round(minutesToTimelineY(minutes)) + 0.5;
+    for (const minutes of buildHalfHourTicks(timelineRange)) {
+      const y = Math.round(minutesToTimelineY(minutes, timelineRange)) + 0.5;
       ctx.save();
       ctx.strokeStyle = palette.halfHourLine;
       ctx.lineWidth = 1;
@@ -585,8 +653,8 @@ export function TimetableCanvasBoard({
       ctx.restore();
     }
 
-    for (const minutes of HOUR_TICKS) {
-      const y = minutesToTimelineY(minutes);
+    for (const minutes of buildHourTicks(timelineRange)) {
+      const y = minutesToTimelineY(minutes, timelineRange);
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.fillStyle = theme.textSecondary;
       ctx.textAlign = 'right';
@@ -601,8 +669,8 @@ export function TimetableCanvasBoard({
       ctx.stroke();
     }
 
-    for (const band of fixedBands) {
-      const y = minutesToTimelineY(band.startMinutes);
+    for (const band of visibleBands) {
+      const y = minutesToTimelineY(band.startMinutes, timelineRange);
       const height = Math.max(0, (band.endMinutes - band.startMinutes) * PIXELS_PER_MINUTE);
       ctx.save();
       ctx.shadowColor = 'transparent';
@@ -698,10 +766,10 @@ export function TimetableCanvasBoard({
 
     if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes !== null) {
       const snappedStart = pointerState.previewStartMinutes;
-      const clampedDuration = Math.min(pointerState.durationMinutes, TIMELINE_END_MINUTES - snappedStart);
+      const clampedDuration = Math.min(pointerState.durationMinutes, timelineRange.endMinutes - snappedStart);
       const slideRect = {
         x: dropX + 2,
-        y: minutesToTimelineY(snappedStart),
+        y: minutesToTimelineY(snappedStart, timelineRange),
         width: Math.max(0, dropW - 4),
         height: Math.max(22.5, clampedDuration * PIXELS_PER_MINUTE),
       };
@@ -722,11 +790,30 @@ export function TimetableCanvasBoard({
     }
     ctx.restore();
 
+    if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes !== null) {
+      const snappedStart = pointerState.previewStartMinutes;
+      const clampedDuration = Math.min(pointerState.durationMinutes, timelineRange.endMinutes - snappedStart);
+      const indicatorY = minutesToTimelineY(snappedStart, timelineRange) - scrollRef.current.right;
+      const { rightPaneRect } = geometry;
+      if (indicatorY >= rightPaneRect.y && indicatorY <= rightPaneRect.y + rightPaneRect.height) {
+        drawDropTimeIndicator(ctx, {
+          startLabel: formatMinutesAsTime(snappedStart),
+          badgeLabel: formatDropTimeBadge(
+            { startMinutes: snappedStart, durationMinutes: clampedDuration },
+            labels.timetable_record_minutes_chip,
+          ),
+          railCenterX: rightPaneRect.x + HOUR_RAIL_WIDTH / 2,
+          y: indicatorY,
+          color: theme.primary,
+        });
+      }
+    }
+
     if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes === null) {
       const colCardWidth = geometry.leftColumns[0]?.rect.width ?? (LEFT_PANE_WIDTH - 20);
       const overlayWidth = Math.max(180, Math.min(colCardWidth, Math.max(180, dropW - 4)));
       const overlayHeight = Math.max(22.5, pointerState.durationMinutes * PIXELS_PER_MINUTE);
-      const startMinutesFallback = dailyState.slots[String(pointerState.issueId)]?.startMinutes ?? TIMELINE_START_MINUTES;
+      const startMinutesFallback = dailyState.slots[String(pointerState.issueId)]?.startMinutes ?? timelineRange.startMinutes;
       ctx.save();
       ctx.globalAlpha = 0.9;
       drawTimetableSlotCard(
@@ -774,7 +861,8 @@ export function TimetableCanvasBoard({
     data,
     entityById,
     expandedIssueIds,
-    fixedBands,
+    visibleBands,
+    visibleSlots,
     fontSize,
     labels,
     leftCardIssues,
@@ -784,6 +872,7 @@ export function TimetableCanvasBoard({
     metrics,
     onStartFocus,
     priorityIndexById,
+    timelineRange,
     trackerCatalog,
     trackerNameById,
     unrecordedIssueSet,
@@ -1077,6 +1166,7 @@ export function TimetableCanvasBoard({
         scrollRef.current.right,
         leftPaneRect,
         resolvedSnap,
+        timelineRange,
       );
       pointerRef.current = nextPointer;
       applyCursor(getTimetableCursor(nextPointer.phase));
@@ -1378,7 +1468,7 @@ export function TimetableCanvasBoard({
           }}
         />
 
-        {fixedBands.map((band) => (
+        {visibleBands.map((band) => (
           <div key={band.id} className={`rk-timetable-band${band.tone === 'break' ? ' is-break' : ''}`}>
             {formatMinutesAsTime(band.startMinutes)}–{formatMinutesAsTime(band.endMinutes)} {band.label}
           </div>

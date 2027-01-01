@@ -1,5 +1,7 @@
-import { TIMELINE_END_MINUTES, TIMELINE_SNAP_MINUTES } from './defaults';
+import { TIMELINE_SNAP_MINUTES } from './defaults';
+import { DEFAULT_TIMELINE_RANGE } from './domain';
 import type {
+  TimelineRange,
   TimetableDailyLog,
   TimetableDailyState,
   TimetableTimerState,
@@ -294,6 +296,7 @@ export function extendActiveSlot(
   state: TimetableDailyState,
   issueId: number,
   now: number,
+  range: TimelineRange = DEFAULT_TIMELINE_RANGE,
 ): TimetableDailyState {
   const key = String(issueId);
   const slot = state.slots[key];
@@ -306,7 +309,7 @@ export function extendActiveSlot(
         ...slot,
         durationMinutes: Math.max(
           slot.durationMinutes,
-          Math.min(TIMELINE_END_MINUTES - slot.startMinutes, slot.durationMinutes + TIMELINE_SNAP_MINUTES),
+          Math.min(range.endMinutes - slot.startMinutes, slot.durationMinutes + TIMELINE_SNAP_MINUTES),
         ),
       },
     }

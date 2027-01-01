@@ -2,12 +2,11 @@ import {
   DEFAULT_SLOT_DURATION_MINUTES,
   DEFAULT_TIMELINE_SNAP_MINUTES,
   MIN_SLOT_DURATION_MINUTES,
-  TIMELINE_END_MINUTES,
-  TIMELINE_START_MINUTES,
 } from '../../model/timetable/defaults';
-import { resolveLeftPaneWidth, snapToSlotStep } from '../../model/timetable/domain';
+import { DEFAULT_TIMELINE_RANGE, resolveLeftPaneWidth, snapToSlotStep } from '../../model/timetable/domain';
+import type { TimelineRange } from '../../model/timetable/types';
 import type { Rect } from '../board/canvasGeometry';
-import { PIXELS_PER_MINUTE, TIMELINE_MINUTES_SPAN, type TimetableHitTarget } from './timetableCanvasLayout';
+import { PIXELS_PER_MINUTE, timelineMinutesSpan, type TimetableHitTarget } from './timetableCanvasLayout';
 
 export type TimetableCursor = 'default' | 'pointer' | 'move' | 'col-resize' | 'ns-resize';
 
@@ -123,20 +122,26 @@ function computeDropPreviewStartMinutes(
   dropzoneRect: Rect,
   rightScroll: number,
   snapMinutes: number,
+  range: TimelineRange,
 ): number | null {
   if (dropzoneRect.width <= 0 || dropzoneRect.height <= 0) return null;
   const insideX = point.x >= dropzoneRect.x && point.x <= dropzoneRect.x + dropzoneRect.width;
   if (!insideX) return null;
   const contentY = (point.y - offsetY) + rightScroll;
   const ratio = (contentY - dropzoneRect.y) / dropzoneRect.height;
-  const rawMinutes = TIMELINE_START_MINUTES + ratio * TIMELINE_MINUTES_SPAN;
+  const rawMinutes = range.startMinutes + ratio * timelineMinutesSpan(range);
   const snapped = snapToSlotStep(rawMinutes, snapMinutes);
-  const maxStart = TIMELINE_END_MINUTES - MIN_SLOT_DURATION_MINUTES;
-  return Math.max(TIMELINE_START_MINUTES, Math.min(maxStart, snapped));
+  const maxStart = range.endMinutes - MIN_SLOT_DURATION_MINUTES;
+  return Math.max(range.startMinutes, Math.min(maxStart, snapped));
 }
 
-function clampResizeDuration(rawDuration: number, startMinutes: number, snapMinutes: number): number {
-  const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, TIMELINE_END_MINUTES - startMinutes);
+function clampResizeDuration(
+  rawDuration: number,
+  startMinutes: number,
+  snapMinutes: number,
+  range: TimelineRange,
+): number {
+  const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, range.endMinutes - startMinutes);
   const snapped = snapToSlotStep(rawDuration, snapMinutes);
   return Math.max(MIN_SLOT_DURATION_MINUTES, Math.min(maxDuration, snapped));
 }
@@ -163,6 +168,7 @@ export function advanceTimetablePointer(
   rightScroll: number,
   leftPaneRect: Rect | null = null,
   snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
+  range: TimelineRange = DEFAULT_TIMELINE_RANGE,
 ): TimetablePointerState {
   if (state.phase === 'idle') return state;
 
@@ -181,6 +187,7 @@ export function advanceTimetablePointer(
       state.initialDurationMinutes + deltaMinutes,
       state.startMinutes,
       snapMinutes,
+      range,
     );
     return {
       ...state,
@@ -198,7 +205,7 @@ export function advanceTimetablePointer(
     ? isRemoveOnLeftPaneTarget(state.source, point, leftPaneRect)
     : false;
   const previewStartMinutes = nextPhase === 'dragging' && !previewRemoveOnLeftPane
-    ? computeDropPreviewStartMinutes(point, state.offset.y, dropzoneRect, rightScroll, snapMinutes)
+    ? computeDropPreviewStartMinutes(point, state.offset.y, dropzoneRect, rightScroll, snapMinutes, range)
     : null;
 
   return {

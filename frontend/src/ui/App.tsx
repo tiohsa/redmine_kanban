@@ -27,6 +27,7 @@ import { useLocalDateAnchor } from '../application/view/useLocalDateAnchor';
 import { SavedViewsPopover } from './toolbar/SavedViewsPopover';
 import { useBoardSnapshot } from './useBoardSnapshot';
 import { boardFilterScopeFromFilters } from '../model/board/filterScope';
+import { resolveTimelineRange } from '../model/timetable/domain';
 import { useTimetableSettings } from '../application/timetable/useTimetableSettings';
 import { useTimetableDailyState } from '../application/timetable/useTimetableDailyState';
 import { useTimetableFocusTimer } from '../application/timetable/useTimetableFocusTimer';
@@ -247,11 +248,17 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     statuses: timetableStatuses,
     open: timetableSettingsOpen,
   });
+  const { timelineStartMinutes, timelineEndMinutes } = timetableSettings.settings;
+  const timetableTimelineRange = useMemo(
+    () => resolveTimelineRange({ timelineStartMinutes, timelineEndMinutes }),
+    [timelineStartMinutes, timelineEndMinutes],
+  );
   const timetableDaily = useTimetableDailyState({
     dataUrl,
     userId: currentUserId,
     today: dateAnchor,
     snapMinutes: timetableSettings.settings.snapMinutes,
+    timelineRange: timetableTimelineRange,
   });
   const timetableRetryQueue = useTimetableRetryQueue({
     dataUrl,

@@ -330,4 +330,39 @@ describe('TimetableSettingsModal', () => {
     expect((screen.getByLabelText('Snap step') as HTMLSelectElement).value).toBe('5');
     remount.unmount();
   });
+
+  it('configures and persists the timeline start and end hours', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const startSelect = screen.getByLabelText('Timeline start') as HTMLSelectElement;
+    const endSelect = screen.getByLabelText('Timeline end') as HTMLSelectElement;
+    expect([startSelect.value, endSelect.value]).toEqual(['540', '1080']);
+    fireEvent.change(startSelect, { target: { value: '420' } });
+    fireEvent.change(endSelect, { target: { value: '1200' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect([saved.timelineStartMinutes, saved.timelineEndMinutes]).toEqual([420, 1200]);
+    view.unmount();
+
+    const remount = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+    expect((screen.getByLabelText('Timeline start') as HTMLSelectElement).value).toBe('420');
+    remount.unmount();
+  });
+
+  it('blocks saving when the end hour is not after the start hour', async () => {
+    const onClose = vi.fn();
+    renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    fireEvent.change(screen.getByLabelText('Timeline start') as HTMLSelectElement, { target: { value: '1080' } });
+    fireEvent.change(screen.getByLabelText('Timeline end') as HTMLSelectElement, { target: { value: '1080' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(screen.getByRole('alert').textContent).toContain('End time must be at least one hour after the start time');
+    expect(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

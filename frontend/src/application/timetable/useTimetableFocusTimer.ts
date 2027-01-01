@@ -9,7 +9,7 @@ import {
 import { requestBrowserNotificationPermission } from '../../infrastructure/runtime/browserNotification';
 import { subscribeSecondClock } from '../../infrastructure/runtime/clock';
 import { readTimetableDailyState } from '../../infrastructure/storage/timetableStorage';
-import { minutesToRedmineHours, roundUpToFiveMinutes } from '../../model/timetable/domain';
+import { minutesToRedmineHours, resolveTimelineRange, roundUpToFiveMinutes } from '../../model/timetable/domain';
 import type { RetryQueueEntry } from '../../model/timetable/retryQueue';
 import { isDuplicateSubmission, pauseRolloverTimer } from '../../model/timetable/rollover';
 import {
@@ -375,8 +375,8 @@ export function useTimetableFocusTimer({
   const extendActive = useCallback(() => {
     if (dailyState.timer.mode === 'idle' || dailyState.timer.issueId === null) return;
     const issueId = dailyState.timer.issueId;
-    updateDailyState((prev, now) => extendActiveSlot(prev, issueId, now));
-  }, [dailyState.timer.issueId, dailyState.timer.mode, updateDailyState]);
+    updateDailyState((prev, now) => extendActiveSlot(prev, issueId, now, resolveTimelineRange(settings)));
+  }, [dailyState.timer.issueId, dailyState.timer.mode, settings, updateDailyState]);
 
   const openLightInterruptPopover = useCallback(
     (mode: 'light_interruption_return' | 'light_interruption_stop') => {

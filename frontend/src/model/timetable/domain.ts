@@ -5,10 +5,12 @@ import {
   DEFAULT_TIMELINE_SNAP_MINUTES,
   MAX_LEFT_PANE_WIDTH,
   MAX_TARGET_STATUSES,
+  MINUTES_PER_DAY,
   MIN_LEFT_PANE_WIDTH,
   MIN_SLOT_DURATION_MINUTES,
   MIN_TARGET_STATUSES,
   MIN_TIMELINE_PANE_WIDTH,
+  MIN_TIMELINE_RANGE_MINUTES,
   TIMELINE_END_MINUTES,
   TIMELINE_SNAP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
@@ -22,6 +24,7 @@ import {
   TIMETABLE_SCHEMA_VERSION,
   type FixedBand,
   type HeavyInterruptTemplate,
+  type TimelineRange,
   type TimetableDailyLog,
   type TimetableDailyState,
   type TimetableSettings,
@@ -92,6 +95,50 @@ export function resolveSnapMinutes(snapMinutes: number | undefined): TimetableSn
   return parseSnapMinutes(snapMinutes) ?? DEFAULT_TIMELINE_SNAP_MINUTES;
 }
 
+export const DEFAULT_TIMELINE_RANGE: TimelineRange = {
+  startMinutes: TIMELINE_START_MINUTES,
+  endMinutes: TIMELINE_END_MINUTES,
+};
+
+const isHourAligned = (value: number): boolean => value % 60 === 0;
+
+export function parseTimelineRange(start: unknown, end: unknown): TimelineRange | undefined {
+  if (typeof start !== 'number' || typeof end !== 'number') return undefined;
+  if (!Number.isInteger(start) || !Number.isInteger(end)) return undefined;
+  if (!isHourAligned(start) || !isHourAligned(end)) return undefined;
+  if (start < 0 || end > MINUTES_PER_DAY) return undefined;
+  if (end - start < MIN_TIMELINE_RANGE_MINUTES) return undefined;
+  return { startMinutes: start, endMinutes: end };
+}
+
+export function resolveTimelineRange(
+  settings: Pick<TimetableSettings, 'timelineStartMinutes' | 'timelineEndMinutes'>,
+): TimelineRange {
+  return parseTimelineRange(settings.timelineStartMinutes, settings.timelineEndMinutes) ?? DEFAULT_TIMELINE_RANGE;
+}
+
+export function isIntervalWithinRange(startMinutes: number, endMinutes: number, range: TimelineRange): boolean {
+  return startMinutes >= range.startMinutes && endMinutes <= range.endMinutes;
+}
+
+export function filterSlotsWithinRange(
+  slots: Record<string, TimetableSlot>,
+  range: TimelineRange,
+): Record<string, TimetableSlot> {
+  return Object.fromEntries(
+    Object.entries(slots).filter(([, slot]) =>
+      isIntervalWithinRange(slot.startMinutes, slot.startMinutes + slot.durationMinutes, range)),
+  );
+}
+
+export function countSlotsOutsideRange(slots: Record<string, TimetableSlot>, range: TimelineRange): number {
+  return Object.keys(slots).length - Object.keys(filterSlotsWithinRange(slots, range)).length;
+}
+
+export function filterBandsWithinRange(bands: FixedBand[], range: TimelineRange): FixedBand[] {
+  return bands.filter((band) => isIntervalWithinRange(band.startMinutes, band.endMinutes, range));
+}
+
 export function snapToSlotStep(
   minutes: number,
   snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
@@ -107,11 +154,12 @@ export function placeOrMoveSlot(
   durationMinutes: number,
   now: number,
   snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
+  range: TimelineRange = DEFAULT_TIMELINE_RANGE,
 ): TimetableDailyState {
-  const maxStart = TIMELINE_END_MINUTES - MIN_SLOT_DURATION_MINUTES;
-  const clampedStart = clamp(snapToSlotStep(startMinutes, snapMinutes), TIMELINE_START_MINUTES, maxStart);
+  const maxStart = range.endMinutes - MIN_SLOT_DURATION_MINUTES;
+  const clampedStart = clamp(snapToSlotStep(startMinutes, snapMinutes), range.startMinutes, maxStart);
   const rawDuration = Number.isFinite(durationMinutes) ? durationMinutes : DEFAULT_SLOT_DURATION_MINUTES;
-  const maxDuration = TIMELINE_END_MINUTES - clampedStart;
+  const maxDuration = range.endMinutes - clampedStart;
   const clampedDuration = clamp(snapToSlotStep(rawDuration, snapMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
 
   return {
@@ -134,12 +182,13 @@ export function resizeSlot(
   nextDurationMinutes: number,
   now: number,
   snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
+  range: TimelineRange = DEFAULT_TIMELINE_RANGE,
 ): TimetableDailyState {
   const key = String(issueId);
   const existing = state.slots[key];
   if (!existing) return state;
 
-  const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, TIMELINE_END_MINUTES - existing.startMinutes);
+  const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, range.endMinutes - existing.startMinutes);
   const clampedDuration = clamp(snapToSlotStep(nextDurationMinutes, snapMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
   if (clampedDuration === existing.durationMinutes) return state;
 
@@ -310,11 +359,13 @@ export type FixedBandValidationError = {
   code: 'empty_label' | 'invalid_range';
 };
 
-const isValidBandMinute = (value: unknown): value is number =>
+export const FULL_DAY_RANGE: TimelineRange = { startMinutes: 0, endMinutes: MINUTES_PER_DAY };
+
+const isValidBandMinute = (value: unknown, bounds: TimelineRange = DEFAULT_TIMELINE_RANGE): value is number =>
   typeof value === 'number'
   && Number.isInteger(value)
-  && value >= TIMELINE_START_MINUTES
-  && value <= TIMELINE_END_MINUTES
+  && value >= bounds.startMinutes
+  && value <= bounds.endMinutes
   && value % TIMELINE_SNAP_MINUTES === 0;
 
 export function resolveEffectiveFixedBands(
@@ -324,7 +375,10 @@ export function resolveEffectiveFixedBands(
   return settings.fixedBands !== undefined ? settings.fixedBands : resolveDefaultFixedBands(labels);
 }
 
-export function validateFixedBands(bands: FixedBand[]): FixedBandValidationError[] {
+export function validateFixedBands(
+  bands: FixedBand[],
+  bounds: TimelineRange = DEFAULT_TIMELINE_RANGE,
+): FixedBandValidationError[] {
   const errors: FixedBandValidationError[] = [];
 
   for (let index = 0; index < bands.length; index += 1) {
@@ -333,8 +387,8 @@ export function validateFixedBands(bands: FixedBand[]): FixedBandValidationError
       errors.push({ index, code: 'empty_label' });
     }
     if (
-      !isValidBandMinute(band.startMinutes)
-      || !isValidBandMinute(band.endMinutes)
+      !isValidBandMinute(band.startMinutes, bounds)
+      || !isValidBandMinute(band.endMinutes, bounds)
       || band.endMinutes <= band.startMinutes
     ) {
       errors.push({ index, code: 'invalid_range' });
@@ -344,7 +398,7 @@ export function validateFixedBands(bands: FixedBand[]): FixedBandValidationError
   return errors;
 }
 
-function parseFixedBands(value: unknown): FixedBand[] | undefined {
+function parseFixedBands(value: unknown, bounds: TimelineRange): FixedBand[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const seenIds = new Set<string>();
   const bands: FixedBand[] = [];
@@ -357,8 +411,8 @@ function parseFixedBands(value: unknown): FixedBand[] | undefined {
     if (!id || !label || seenIds.has(id)) continue;
     if (tone !== 'neutral' && tone !== 'break') continue;
     if (
-      !isValidBandMinute(item.startMinutes)
-      || !isValidBandMinute(item.endMinutes)
+      !isValidBandMinute(item.startMinutes, bounds)
+      || !isValidBandMinute(item.endMinutes, bounds)
       || item.endMinutes <= item.startMinutes
     ) {
       continue;
@@ -464,7 +518,9 @@ export function parseTimetableSettings(
   }
 
   const heavyInterruptTemplates = parseHeavyInterruptTemplates(parsed.heavyInterruptTemplates);
-  const fixedBands = parseFixedBands(parsed.fixedBands);
+  const timelineRange = parseTimelineRange(parsed.timelineStartMinutes, parsed.timelineEndMinutes);
+  const retainedBandBounds = timelineRange ? FULL_DAY_RANGE : DEFAULT_TIMELINE_RANGE;
+  const fixedBands = parseFixedBands(parsed.fixedBands, retainedBandBounds);
   const leftPaneWidth = parseLeftPaneWidth(parsed.leftPaneWidth);
   const snapMinutes = parseSnapMinutes(parsed.snapMinutes);
 
@@ -478,6 +534,9 @@ export function parseTimetableSettings(
     targetStatusIds: normalizeTargetStatusIds(parsed.targetStatusIds, statuses),
     ...(leftPaneWidth !== undefined ? { leftPaneWidth } : {}),
     ...(snapMinutes !== undefined ? { snapMinutes } : {}),
+    ...(timelineRange
+      ? { timelineStartMinutes: timelineRange.startMinutes, timelineEndMinutes: timelineRange.endMinutes }
+      : {}),
     ...(heavyInterruptTemplates ? { heavyInterruptTemplates } : {}),
     ...(fixedBands !== undefined ? { fixedBands } : {}),
   };

@@ -5,7 +5,10 @@ import {
   assignExtraIssueColumnIndex,
   resolveEffectiveFixedBands,
   resolveOrderedTargetStatusIds,
+  countSlotsOutsideRange,
+  filterBandsWithinRange,
   resolveSnapMinutes,
+  resolveTimelineRange,
 } from '../../model/timetable/domain';
 import { sortIssues, type SortConfig } from '../../model/view/sort';
 import { buildHeavyInterruptDefaultSubject, formatElapsedClock } from '../../model/timetable/timer';
@@ -277,6 +280,12 @@ export function TimetableExecutionView({
   const effectiveLeftPaneWidth = previewLeftPaneWidth ?? settings.leftPaneWidth;
 
   const fixedBands = useMemo(() => resolveEffectiveFixedBands(settings, labels), [labels, settings]);
+  const timelineRange = useMemo(() => resolveTimelineRange(settings), [settings]);
+  const outOfRangeCount = useMemo(
+    () => countSlotsOutsideRange(dailyState.slots, timelineRange)
+      + (fixedBands.length - filterBandsWithinRange(fixedBands, timelineRange).length),
+    [dailyState.slots, fixedBands, timelineRange],
+  );
 
   const toggleSubtasks = (issueId: number) => {
     setExpandedIssueIds((previous) => {
@@ -453,6 +462,13 @@ export function TimetableExecutionView({
           </div>
         </header>
 
+        {outOfRangeCount > 0 ? (
+          <div className="rk-timetable-out-of-range-notice" role="status" data-testid="timetable-out-of-range-notice">
+            {(labels.timetable_out_of_range_notice ?? '%{count} item(s) are outside the timeline range and hidden.')
+              .replace('%{count}', String(outOfRangeCount))}
+          </div>
+        ) : null}
+
         {activeHeavyTemplate ? (
           <div className="rk-timetable-heavy-inline" role="dialog" aria-label={activeHeavyTemplate.name}>
             <div className="rk-timetable-heavy-inline-head">
@@ -579,6 +595,7 @@ export function TimetableExecutionView({
         cardDisplayMode={cardDisplayMode}
         colorTheme={colorTheme}
         snapMinutes={resolveSnapMinutes(settings.snapMinutes)}
+        timelineRange={timelineRange}
         onToggleSubtasks={toggleSubtasks}
         onPlaceOrMoveSlot={onPlaceOrMoveSlot}
         onResizeSlot={onResizeSlot}

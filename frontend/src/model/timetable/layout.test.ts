@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeTimelineSlotLayout,
+  formatDropTimeBadge,
   formatMinutesAsTime,
   formatSlotTimeRange,
 } from './layout';
@@ -74,5 +75,15 @@ describe('computeTimelineSlotLayout', () => {
       [2, 1, 2, true],
       [3, 1, 2, true],
     ]);
+  });
+});
+
+describe('formatDropTimeBadge', () => {
+  it('formats the snapped drop range with hyphen and duration chip', () => {
+    expect(formatDropTimeBadge({ startMinutes: 750, durationMinutes: 30 }, '%{minutes}分')).toBe('12:30 – 13:00 (30分)');
+  });
+
+  it('defaults the duration chip to minutes shorthand', () => {
+    expect(formatDropTimeBadge({ startMinutes: 1030, durationMinutes: 50 })).toBe('17:10 – 18:00 (50m)');
   });
 });

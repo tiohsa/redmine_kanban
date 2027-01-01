@@ -1,12 +1,8 @@
 import type { BoardData, Issue } from '../../model/board/types';
-import {
-  DEFAULT_LEFT_PANE_WIDTH_SINGLE,
-  TIMELINE_END_MINUTES,
-  TIMELINE_START_MINUTES,
-} from '../../model/timetable/defaults';
-import { resolveLeftPaneWidth } from '../../model/timetable/domain';
+import { DEFAULT_LEFT_PANE_WIDTH_SINGLE } from '../../model/timetable/defaults';
+import { DEFAULT_TIMELINE_RANGE, resolveLeftPaneWidth } from '../../model/timetable/domain';
 import { computeTimelineSlotLayout } from '../../model/timetable/layout';
-import type { TimetableSlot } from '../../model/timetable/types';
+import type { TimelineRange, TimetableSlot } from '../../model/timetable/types';
 import type { CardDisplayMode } from '../useKanbanPreferences';
 import { measureTimetableCardHeight, type SubjectLineMeasurer } from '../board/BoardLayout';
 import type { Rect } from '../board/canvasGeometry';
@@ -26,8 +22,14 @@ export const PIXELS_PER_MINUTE = 1.5;
 export const LEFT_CARD_PADDING = 10;
 export const LEFT_CARD_GAP = 8;
 export const MIN_SLOT_RENDER_HEIGHT = 22.5;
-export const TIMELINE_MINUTES_SPAN = TIMELINE_END_MINUTES - TIMELINE_START_MINUTES;
-export const TIMELINE_CONTENT_HEIGHT = TIMELINE_MINUTES_SPAN * PIXELS_PER_MINUTE;
+
+export function timelineMinutesSpan(range: TimelineRange = DEFAULT_TIMELINE_RANGE): number {
+  return range.endMinutes - range.startMinutes;
+}
+
+export function timelineContentHeight(range: TimelineRange = DEFAULT_TIMELINE_RANGE): number {
+  return timelineMinutesSpan(range) * PIXELS_PER_MINUTE;
+}
 
 export type TimetableLeftColumnInput = {
   statusId: number;
@@ -129,8 +131,8 @@ export type TimetableHitTarget =
   | { kind: 'slot_body'; issueId: number; startMinutes: number; durationMinutes: number; body: Rect }
   | { kind: 'none' };
 
-export function minutesToTimelineY(minutes: number): number {
-  return TIMELINE_PADDING_TOP + (minutes - TIMELINE_START_MINUTES) * PIXELS_PER_MINUTE;
+export function minutesToTimelineY(minutes: number, range: TimelineRange = DEFAULT_TIMELINE_RANGE): number {
+  return TIMELINE_PADDING_TOP + (minutes - range.startMinutes) * PIXELS_PER_MINUTE;
 }
 
 export function pointInRect(point: { x: number; y: number }, rect: Rect | null): boolean {
@@ -158,11 +160,14 @@ export type ComputeTimetableCanvasGeometryInput = {
   cardDisplayMode: CardDisplayMode;
   currentProjectId?: number;
   measureSubjectLines?: SubjectLineMeasurer;
+  timelineRange?: TimelineRange;
 };
 
 export function computeTimetableCanvasGeometry(
   input: ComputeTimetableCanvasGeometryInput,
 ): TimetableCanvasGeometry {
+  const range = input.timelineRange ?? DEFAULT_TIMELINE_RANGE;
+  const contentHeight = timelineContentHeight(range);
   const safeWidth = Math.max(0, input.canvasWidth);
   const safeHeight = Math.max(0, input.canvasHeight);
   const columnInputs: TimetableLeftColumnInput[] = input.leftColumns && input.leftColumns.length > 0
@@ -186,7 +191,7 @@ export function computeTimetableCanvasGeometry(
     x: leftWidth + HOUR_RAIL_WIDTH,
     y: TIMELINE_PADDING_TOP,
     width: Math.max(0, rightWidth - HOUR_RAIL_WIDTH - TIMELINE_PADDING_RIGHT),
-    height: TIMELINE_CONTENT_HEIGHT,
+    height: contentHeight,
   };
 
   const innerWidth = Math.max(0, leftWidth - LEFT_CARD_PADDING * 2);
@@ -254,7 +259,7 @@ export function computeTimetableCanvasGeometry(
   const slots: TimetableSlotGeometry[] = layoutItems.map((item) => {
     const slotColWidth = dropzoneRect.width / item.columnCount;
     const x = dropzoneRect.x + item.columnIndex * slotColWidth;
-    const y = minutesToTimelineY(item.slot.startMinutes);
+    const y = minutesToTimelineY(item.slot.startMinutes, range);
     const height = Math.max(item.slot.durationMinutes * PIXELS_PER_MINUTE, MIN_SLOT_RENDER_HEIGHT);
     return {
       slot: item.slot,
@@ -265,7 +270,7 @@ export function computeTimetableCanvasGeometry(
     };
   });
 
-  const rightContentHeight = TIMELINE_PADDING_TOP + TIMELINE_CONTENT_HEIGHT + TIMELINE_PADDING_BOTTOM;
+  const rightContentHeight = TIMELINE_PADDING_TOP + contentHeight + TIMELINE_PADDING_BOTTOM;
 
   return {
     leftPaneRect,

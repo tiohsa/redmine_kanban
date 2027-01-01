@@ -3,6 +3,8 @@ import type { Issue } from '../../model/board/types';
 import { getMetrics } from '../board/metrics';
 import {
   computeTimetableCanvasGeometry,
+  minutesToTimelineY,
+  PIXELS_PER_MINUTE,
   hitTestTimetableCanvas,
   LEFT_PANE_WIDTH,
   type TimetableHitSnapshot,
@@ -100,6 +102,31 @@ describe('timetableCanvasLayout', () => {
       durationMinutes: 60,
       body: { x: 380, y: 100, width: 240, height: 90 },
     });
+  });
+});
+
+describe('timetable timeline range geometry', () => {
+  const metrics = getMetrics(13);
+  const range = { startMinutes: 420, endMinutes: 1200 };
+
+  it('sizes the dropzone and places slots relative to the configured range', () => {
+    const geometry = computeTimetableCanvasGeometry({
+      canvasWidth: 960,
+      canvasHeight: 600,
+      leftIssues: [makeIssue(10)],
+      slots: { '10': { issueId: 10, startMinutes: 480, durationMinutes: 30 } },
+      expandedIssueIds: new Set(),
+      unrecordedIssueIds: new Set(),
+      metrics,
+      fontSize: 13,
+      cardDisplayMode: 'standard',
+      currentProjectId: 1,
+      timelineRange: range,
+    });
+
+    expect(geometry.dropzoneRect.height).toBe((1200 - 420) * PIXELS_PER_MINUTE);
+    expect(geometry.slots[0].rect.y).toBe(minutesToTimelineY(480, range));
+    expect(minutesToTimelineY(420, range)).toBe(geometry.dropzoneRect.y);
   });
 });
 
@@ -351,5 +378,26 @@ describe('timetableDragInteraction', () => {
     expect(getTimetableCursor('dragging', 'none')).toBe('move');
     expect(getTimetableCursor('resizing_pane', 'none')).toBe('col-resize');
     expect(getTimetableCursor('resizing', 'none')).toBe('ns-resize');
+  });
+});
+
+describe('timetableDragInteraction with a configured timeline range', () => {
+  const range = { startMinutes: 420, endMinutes: 1200 };
+  const dropzone = { x: LEFT_PANE_WIDTH + 56, y: 12, width: 560, height: (1200 - 420) * PIXELS_PER_MINUTE };
+
+  it('maps drop preview to the range start and clamps to the range end', () => {
+    const pressed = startTimetableCardPress({
+      issueId: 10,
+      source: 'left',
+      pointerId: 1,
+      point: { x: 100, y: 30 },
+      offset: { x: 40, y: 0 },
+      durationMinutes: 30,
+    });
+    const top = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 1 }, dropzone, 0, null, 15, range);
+    const bottom = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 5000 }, dropzone, 0, null, 15, range);
+
+    expect(top).toMatchObject({ phase: 'dragging', previewStartMinutes: 420 });
+    expect(bottom).toMatchObject({ phase: 'dragging', previewStartMinutes: 1185 });
   });
 });

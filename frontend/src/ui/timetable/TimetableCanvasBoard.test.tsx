@@ -551,6 +551,50 @@ describe('TimetableCanvasBoard', () => {
     }
   });
 
+  it('draws the snapped start label and range badge while dragging over the timeline, and clears them on Escape', () => {
+    const raf = installRafQueue();
+    try {
+      renderBoard({ snapMinutes: 1 });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
+      spy.drawnTexts.length = 0;
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 160 });
+      raf.flush();
+
+      expect(spy.drawnTexts.filter((t) => t === '09:52')).toHaveLength(1);
+      expect(spy.drawnTexts).toContain('09:52 – 10:22 (30m)');
+      const badgeFill = spy.textFills.find((t) => t.text === '09:52 – 10:22 (30m)');
+      expect(badgeFill?.fillStyle).toBe('#ffffff');
+      const badgeIndex = spy.drawnTexts.indexOf('09:52 – 10:22 (30m)');
+      expect(spy.drawnTexts.indexOf('09:52')).toBeLessThan(badgeIndex);
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      spy.drawnTexts.length = 0;
+      raf.flush();
+      expect(spy.drawnTexts.filter((t) => t.includes(' – '))).toHaveLength(0);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('omits the drop time badge while dragging outside the timeline', () => {
+    const raf = installRafQueue();
+    try {
+      renderBoard({ snapMinutes: 1 });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
+      spy.drawnTexts.length = 0;
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 100, clientY: 200 });
+      raf.flush();
+
+      expect(spy.drawnTexts.filter((t) => t.includes(' – '))).toHaveLength(0);
+    } finally {
+      raf.restore();
+    }
+  });
+
   it('hides the original stationary slot while sliding an existing slot card to its snapped target', () => {
     const raf = installRafQueue();
     try {

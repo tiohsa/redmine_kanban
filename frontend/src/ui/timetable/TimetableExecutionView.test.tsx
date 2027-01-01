@@ -777,4 +777,44 @@ describe('TimetableExecutionView', () => {
       HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
     }
   });
+
+  it('shows a notice with the count of slots and bands hidden outside the configured range', () => {
+    render(
+      <TimetableExecutionView
+        data={{ ...SAMPLE_BOARD, labels: { ...LABELS, timetable_out_of_range_notice: '範囲外の予定が %{count} 件あります' } }}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          timelineStartMinutes: 600,
+          timelineEndMinutes: 720,
+          fixedBands: [{ id: 'early', startMinutes: 540, endMinutes: 570, label: 'Early', tone: 'neutral' }],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {
+            '10': { issueId: 10, startMinutes: 1000, durationMinutes: 30 },
+            '11': { issueId: 11, startMinutes: 600, durationMinutes: 30 },
+          },
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('timetable-out-of-range-notice').textContent).toBe('範囲外の予定が 2 件あります');
+  });
 });

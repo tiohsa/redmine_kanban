@@ -21,6 +21,16 @@ export function formatSlotTimeRange(slot: TimetableSlot, minutesTemplate = '%{mi
   return `${startLabel}–${endLabel} (${durationLabel})`;
 }
 
+export function formatDropTimeBadge(
+  slot: Pick<TimetableSlot, 'startMinutes' | 'durationMinutes'>,
+  minutesTemplate = '%{minutes}m',
+): string {
+  const startLabel = formatMinutesAsTime(slot.startMinutes);
+  const endLabel = formatMinutesAsTime(slot.startMinutes + slot.durationMinutes);
+  const durationLabel = minutesTemplate.replace('%{minutes}', String(slot.durationMinutes));
+  return `${startLabel} – ${endLabel} (${durationLabel})`;
+}
+
 function layoutCluster(cluster: TimetableSlot[]): TimelineSlotLayoutItem[] {
   const columnEnds: number[] = [];
   const placed: Array<{ slot: TimetableSlot; columnIndex: number }> = [];

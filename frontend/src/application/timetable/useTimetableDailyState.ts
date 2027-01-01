@@ -11,6 +11,7 @@ import {
 } from '../../infrastructure/storage/timetableStorage';
 import { DEFAULT_SLOT_DURATION_MINUTES, DEFAULT_TIMELINE_SNAP_MINUTES } from '../../model/timetable/defaults';
 import {
+  DEFAULT_TIMELINE_RANGE,
   clearUnclosedSlots,
   needsRolloverConfirmation,
   parseTimetableDailyState,
@@ -21,13 +22,14 @@ import {
   shouldAcceptIncomingState,
 } from '../../model/timetable/domain';
 import { resetStateForToday } from '../../model/timetable/rollover';
-import type { TimetableDailyState } from '../../model/timetable/types';
+import type { TimelineRange, TimetableDailyState } from '../../model/timetable/types';
 
 type UseTimetableDailyStateOptions = {
   dataUrl: string;
   userId: number;
   today: string;
   snapMinutes?: number;
+  timelineRange?: TimelineRange;
 };
 
 type DailyStateSlot = {
@@ -54,6 +56,7 @@ export function useTimetableDailyState({
   userId,
   today,
   snapMinutes = DEFAULT_TIMELINE_SNAP_MINUTES,
+  timelineRange = DEFAULT_TIMELINE_RANGE,
 }: UseTimetableDailyStateOptions) {
   const storageKey = useMemo(() => timetableDailyStorageKey(dataUrl, userId), [dataUrl, userId]);
   const syncSignature = `${storageKey}:${today}`;
@@ -172,16 +175,16 @@ export function useTimetableDailyState({
   const placeOrMove = useCallback(
     (issueId: number, startMinutes: number, durationMinutes: number = DEFAULT_SLOT_DURATION_MINUTES) => {
       requestBrowserNotificationPermission();
-      updateState((current, now) => placeOrMoveSlot(current, issueId, startMinutes, durationMinutes, now, snapMinutes));
+      updateState((current, now) => placeOrMoveSlot(current, issueId, startMinutes, durationMinutes, now, snapMinutes, timelineRange));
     },
-    [snapMinutes, updateState],
+    [snapMinutes, timelineRange, updateState],
   );
 
   const resize = useCallback(
     (issueId: number, nextDurationMinutes: number) => {
-      updateState((current, now) => resizeSlot(current, issueId, nextDurationMinutes, now, snapMinutes));
+      updateState((current, now) => resizeSlot(current, issueId, nextDurationMinutes, now, snapMinutes, timelineRange));
     },
-    [snapMinutes, updateState],
+    [snapMinutes, timelineRange, updateState],
   );
 
   const remove = useCallback(

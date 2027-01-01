@@ -10,12 +10,15 @@ import {
   assignExtraIssueColumnIndex,
   clearAllSlots,
   clearUnclosedSlots,
+  countSlotsOutsideRange,
   detectOverlappingIssueIds,
+  filterSlotsWithinRange,
   minutesToRedmineHours,
   needsRolloverConfirmation,
   parseTimetableDailyState,
   parseTimetableSettings,
   parseSnapMinutes,
+  parseTimelineRange,
   placeOrMoveSlot,
   prependExtraIssueId,
   removeSlot,
@@ -25,6 +28,7 @@ import {
   resolveLeftPaneWidth,
   resolveOrderedTargetStatusIds,
   resolveSnapMinutes,
+  resolveTimelineRange,
   roundUpToFiveMinutes,
   shouldAcceptIncomingState,
   snapToQuarterHour,
@@ -139,6 +143,78 @@ describe('timetable rounding and snapping', () => {
       statuses,
     );
     expect(parsedInvalid.snapMinutes).toBeUndefined();
+  });
+});
+
+describe('timeline range settings', () => {
+  const wide = { startMinutes: 420, endMinutes: 1200 };
+
+  it('falls back to 09:00-18:00 when range keys are missing', () => {
+    expect(resolveTimelineRange({})).toEqual({ startMinutes: 540, endMinutes: 1080 });
+  });
+
+  it('accepts hour-aligned ranges of at least one hour within a day', () => {
+    expect(parseTimelineRange(420, 1200)).toEqual(wide);
+    expect(parseTimelineRange(0, 1440)).toEqual({ startMinutes: 0, endMinutes: 1440 });
+  });
+
+  it.each([
+    [600, 600],
+    [600, 540],
+    [600, 630],
+    [-60, 600],
+    [600, 1500],
+    [425, 1200],
+    [420, 1205],
+    ['420', 1200],
+  ])('rejects invalid range %s-%s', (start, end) => {
+    expect(parseTimelineRange(start, end)).toBeUndefined();
+  });
+
+  it('persists a valid range and drops an invalid one when parsing settings', () => {
+    const valid = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 1, targetStatusIds: [1], timelineStartMinutes: 420, timelineEndMinutes: 1200 }),
+      statuses,
+    );
+    expect(resolveTimelineRange(valid)).toEqual(wide);
+
+    const invalid = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 1, targetStatusIds: [1], timelineStartMinutes: 700, timelineEndMinutes: 600 }),
+      statuses,
+    );
+    expect(invalid.timelineStartMinutes).toBeUndefined();
+    expect(resolveTimelineRange(invalid)).toEqual({ startMinutes: 540, endMinutes: 1080 });
+  });
+
+  it('clamps placement to the configured range', () => {
+    const base = createEmptyTimetableDailyState('2027-01-01', 0);
+    const early = placeOrMoveSlot(base, 1, 400, 30, 1, 15, wide);
+    expect(early.slots['1']).toMatchObject({ startMinutes: 420, durationMinutes: 30 });
+
+    const late = placeOrMoveSlot(base, 2, 1190, 60, 1, 15, wide);
+    expect(late.slots['2']).toMatchObject({ startMinutes: 1185, durationMinutes: 15 });
+
+    const tail = placeOrMoveSlot(base, 3, 1170, 60, 1, 15, wide);
+    expect(tail.slots['3']).toMatchObject({ startMinutes: 1170, durationMinutes: 30 });
+  });
+
+  it('hides slots outside the range without mutating them and counts them', () => {
+    const slots = {
+      '1': { issueId: 1, startMinutes: 420, durationMinutes: 60 },
+      '2': { issueId: 2, startMinutes: 1080, durationMinutes: 60 },
+      '3': { issueId: 3, startMinutes: 540, durationMinutes: 60 },
+    };
+    const narrow = { startMinutes: 540, endMinutes: 1080 };
+
+    expect(Object.keys(filterSlotsWithinRange(slots, narrow))).toEqual(['3']);
+    expect(countSlotsOutsideRange(slots, narrow)).toBe(2);
+    expect(Object.keys(slots)).toEqual(['1', '2', '3']);
+  });
+
+  it('clamps resize to the configured range end', () => {
+    const base = placeOrMoveSlot(createEmptyTimetableDailyState('2027-01-01', 0), 1, 1140, 30, 1, 15, wide);
+    const resized = resizeSlot(base, 1, 240, 2, 15, wide);
+    expect(resized.slots['1']?.durationMinutes).toBe(60);
   });
 });
 

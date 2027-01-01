@@ -44,6 +44,8 @@ export type TimetableSettings = {
   targetStatusIds: number[];
   leftPaneWidth?: number;
   snapMinutes?: TimetableSnapMinutes;
+  timelineStartMinutes?: number;
+  timelineEndMinutes?: number;
   heavyInterruptTemplates?: HeavyInterruptTemplate[];
   fixedBands?: FixedBand[];
 };
@@ -87,4 +89,9 @@ export type IntakeIssueValidation = {
   is_closed: boolean;
   time_tracking_enabled: boolean;
   can_log_time: boolean;
+};
+
+export type TimelineRange = {
+  startMinutes: number;
+  endMinutes: number;
 };

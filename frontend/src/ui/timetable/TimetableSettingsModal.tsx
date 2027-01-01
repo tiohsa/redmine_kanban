@@ -10,15 +10,18 @@ import {
   DEFAULT_LEFT_PANE_WIDTH_SINGLE,
   MAX_LEFT_PANE_WIDTH,
   MIN_LEFT_PANE_WIDTH,
-  TIMELINE_END_MINUTES,
+  MINUTES_PER_DAY,
   TIMELINE_SNAP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
-  TIMELINE_START_MINUTES,
   resolveDefaultFixedBands,
 } from '../../model/timetable/defaults';
 import {
+  DEFAULT_TIMELINE_RANGE,
+  FULL_DAY_RANGE,
+  parseTimelineRange,
   resolveEffectiveFixedBands,
   resolveSnapMinutes,
+  resolveTimelineRange,
   toggleTargetStatusId,
   validateFixedBands,
 } from '../../model/timetable/domain';
@@ -26,6 +29,7 @@ import { formatMinutesAsTime } from '../../model/timetable/layout';
 import type {
   FixedBand,
   HeavyInterruptTemplate,
+  TimelineRange,
   TimetableActivity,
   TimetableSettings,
   TimetableSnapMinutes,
@@ -44,14 +48,18 @@ const EMPTY_TEMPLATE_OPTIONS: TimetableTemplateMasterOptions = {
   priorities: [],
 };
 
-const BAND_START_OPTIONS: number[] = Array.from(
-  { length: Math.floor((TIMELINE_END_MINUTES - TIMELINE_START_MINUTES) / TIMELINE_SNAP_MINUTES) },
-  (_, index) => TIMELINE_START_MINUTES + index * TIMELINE_SNAP_MINUTES,
-);
-const BAND_END_OPTIONS: number[] = Array.from(
-  { length: Math.floor((TIMELINE_END_MINUTES - TIMELINE_START_MINUTES) / TIMELINE_SNAP_MINUTES) },
-  (_, index) => TIMELINE_START_MINUTES + (index + 1) * TIMELINE_SNAP_MINUTES,
-);
+const HOURS_PER_DAY = MINUTES_PER_DAY / 60;
+const TIMELINE_START_HOUR_OPTIONS: number[] = Array.from({ length: HOURS_PER_DAY }, (_, hour) => hour * 60);
+const TIMELINE_END_HOUR_OPTIONS: number[] = Array.from({ length: HOURS_PER_DAY }, (_, hour) => (hour + 1) * 60);
+
+function buildBandOptions(range: TimelineRange, offset: 0 | 1): number[] {
+  return Array.from(
+    { length: Math.floor((range.endMinutes - range.startMinutes) / TIMELINE_SNAP_MINUTES) },
+    (_, index) => range.startMinutes + (index + offset) * TIMELINE_SNAP_MINUTES,
+  );
+}
+
+const formatHourOption = (minutes: number): string => `${String(minutes / 60).padStart(2, '0')}:00`;
 
 type CustomFieldRow = { id: string; key: string; value: string };
 
@@ -155,6 +163,8 @@ function TimetableSettingsForm({
   const completeStatusId = useId();
   const leftPaneWidthId = useId();
   const snapMinutesId = useId();
+  const timelineStartId = useId();
+  const timelineEndId = useId();
 
   const [intakeInput, setIntakeInput] = useState(settings.intakeIssueId ? String(settings.intakeIssueId) : '');
   const [defaultActivityId, setDefaultActivityId] = useState<number | null>(settings.defaultActivityId);
@@ -162,6 +172,13 @@ function TimetableSettingsForm({
   const [completeStatus, setCompleteStatus] = useState<number | null>(settings.completeStatusId);
   const [targetStatusIds, setTargetStatusIds] = useState<number[]>(settings.targetStatusIds);
   const [snapMinutes, setSnapMinutes] = useState<TimetableSnapMinutes>(() => resolveSnapMinutes(settings.snapMinutes));
+  const initialRange = resolveTimelineRange(settings);
+  const [timelineStart, setTimelineStart] = useState(initialRange.startMinutes);
+  const [timelineEnd, setTimelineEnd] = useState(initialRange.endMinutes);
+  const [timelineError, setTimelineError] = useState<string | null>(null);
+  const selectedRange = parseTimelineRange(timelineStart, timelineEnd) ?? DEFAULT_TIMELINE_RANGE;
+  const bandStartOptions = buildBandOptions(selectedRange, 0);
+  const bandEndOptions = buildBandOptions(selectedRange, 1);
   const [leftPaneWidthInput, setLeftPaneWidthInput] = useState(
     settings.leftPaneWidth !== undefined ? String(settings.leftPaneWidth) : '',
   );
@@ -202,6 +219,11 @@ function TimetableSettingsForm({
     .replace('%{min}', String(MIN_LEFT_PANE_WIDTH))
     .replace('%{max}', String(MAX_LEFT_PANE_WIDTH));
   const leftPaneWidthResetLabel = labels.timetable_settings_left_pane_width_reset ?? 'Reset to default';
+  const timelineStartLabel = labels.timetable_settings_timeline_start ?? 'Timeline start';
+  const timelineEndLabel = labels.timetable_settings_timeline_end ?? 'Timeline end';
+  const timelineHint = labels.timetable_settings_timeline_hint ?? 'Visible hours of the execution timeline.';
+  const timelineInvalid = labels.timetable_settings_timeline_invalid
+    ?? 'End time must be at least one hour after the start time.';
   const snapMinutesLabel = labels.timetable_settings_snap_minutes ?? 'Snap step';
   const snapMinutesHint = labels.timetable_settings_snap_minutes_hint ?? 'Increment used when placing, moving, or resizing slots on the timeline.';
   const minuteUnitTemplate = labels.timetable_record_minutes_chip ?? '%{minutes}m';
@@ -294,7 +316,7 @@ function TimetableSettingsForm({
     const nextId = `band-${Date.now()}-${fixedBands.length + 1}`;
     setFixedBands((current) => [
       ...current,
-      { id: nextId, startMinutes: TIMELINE_START_MINUTES, endMinutes: TIMELINE_START_MINUTES + 30, label: '', tone: 'neutral' },
+      { id: nextId, startMinutes: selectedRange.startMinutes, endMinutes: selectedRange.startMinutes + 30, label: '', tone: 'neutral' },
     ]);
   };
 
@@ -326,9 +348,14 @@ function TimetableSettingsForm({
       setTemplateError(labels.timetable_heavy_name_required ?? 'Enter a template name.');
       return;
     }
+    const timelineRangeChoice = parseTimelineRange(timelineStart, timelineEnd);
+    if (!timelineRangeChoice) {
+      setTimelineError(timelineInvalid);
+      return;
+    }
     let nextFixedBands = settings.fixedBands;
     if (fixedBandsDirty || settings.fixedBands !== undefined) {
-      const validationErrors = validateFixedBands(fixedBands);
+      const validationErrors = validateFixedBands(fixedBands, FULL_DAY_RANGE);
       if (validationErrors.length > 0) {
         setBandEditorOpen(true);
         const first = validationErrors[0];
@@ -362,6 +389,7 @@ function TimetableSettingsForm({
       parsedLeftPaneWidth = numericWidth;
     }
     setLeftPaneWidthError(null);
+    setTimelineError(null);
     setIntakeInputError(null);
     setTemplateError(null);
     setBandError(null);
@@ -372,6 +400,9 @@ function TimetableSettingsForm({
       completeStatusId: completeStatus,
       targetStatusIds,
       snapMinutes,
+      ...(timelineRangeChoice
+        ? { timelineStartMinutes: timelineRangeChoice.startMinutes, timelineEndMinutes: timelineRangeChoice.endMinutes }
+        : {}),
       ...(parsedLeftPaneWidth !== undefined ? { leftPaneWidth: parsedLeftPaneWidth } : {}),
       heavyInterruptTemplates: toPersistedTemplates(templates),
       ...(nextFixedBands !== undefined ? { fixedBands: nextFixedBands } : {}),
@@ -584,6 +615,38 @@ function TimetableSettingsForm({
                 <span className="rk-timetable-settings-feedback is-error" role="alert">
                   {leftPaneWidthError}
                 </span>
+              ) : null}
+            </div>
+
+            <label className="rk-timetable-settings-label" htmlFor={timelineStartId}>{timelineStartLabel}</label>
+            <div className="rk-timetable-settings-control">
+              <select
+                id={timelineStartId}
+                className="rk-timetable-settings-select"
+                value={String(timelineStart)}
+                onChange={(event) => setTimelineStart(Number(event.target.value))}
+              >
+                {TIMELINE_START_HOUR_OPTIONS.map((minutes) => (
+                  <option key={minutes} value={String(minutes)}>{formatHourOption(minutes)}</option>
+                ))}
+              </select>
+              <span className="rk-timetable-settings-hint">{timelineHint}</span>
+            </div>
+
+            <label className="rk-timetable-settings-label" htmlFor={timelineEndId}>{timelineEndLabel}</label>
+            <div className="rk-timetable-settings-control">
+              <select
+                id={timelineEndId}
+                className="rk-timetable-settings-select"
+                value={String(timelineEnd)}
+                onChange={(event) => setTimelineEnd(Number(event.target.value))}
+              >
+                {TIMELINE_END_HOUR_OPTIONS.map((minutes) => (
+                  <option key={minutes} value={String(minutes)}>{formatHourOption(minutes)}</option>
+                ))}
+              </select>
+              {timelineError ? (
+                <span className="rk-timetable-settings-feedback is-error" role="alert">{timelineError}</span>
               ) : null}
             </div>
 
@@ -814,7 +877,7 @@ function TimetableSettingsForm({
                     value={String(band.startMinutes)}
                     onChange={(event) => updateBand(band.id, { startMinutes: Number(event.target.value) })}
                   >
-                    {BAND_START_OPTIONS.map((minutes) => (
+                    {bandStartOptions.map((minutes) => (
                       <option key={minutes} value={String(minutes)}>{formatMinutesAsTime(minutes)}</option>
                     ))}
                   </select>
@@ -823,7 +886,7 @@ function TimetableSettingsForm({
                     value={String(band.endMinutes)}
                     onChange={(event) => updateBand(band.id, { endMinutes: Number(event.target.value) })}
                   >
-                    {BAND_END_OPTIONS.map((minutes) => (
+                    {bandEndOptions.map((minutes) => (
                       <option key={minutes} value={String(minutes)}>{formatMinutesAsTime(minutes)}</option>
                     ))}
                   </select>
