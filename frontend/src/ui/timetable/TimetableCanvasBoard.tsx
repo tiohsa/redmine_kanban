@@ -1111,6 +1111,7 @@ export function TimetableCanvasBoard({
   ]);
 
   const scheduleDrawRef = useRef<() => void>(() => {});
+  const handleWheelRef = useRef<(event: WheelEvent) => void>(() => {});
   const handleResize = useCallback(() => {
     syncMeasuredCanvasWidth();
     scheduleDrawRef.current();
@@ -1127,11 +1128,16 @@ export function TimetableCanvasBoard({
     scheduleDrawRef.current();
   }, [applyCursor, onPreviewLeftPaneWidth]);
 
+  const handleWheelLifecycle = useCallback((event: WheelEvent) => {
+    handleWheelRef.current(event);
+  }, []);
+
   const scheduleDraw = useCanvasLifecycle({
     hostRef,
     draw,
     onResize: handleResize,
     onEscape: handleEscape,
+    onWheel: handleWheelLifecycle,
   });
   scheduleDrawRef.current = scheduleDraw;
 
@@ -1488,7 +1494,8 @@ export function TimetableCanvasBoard({
     scheduleDraw();
   };
 
-  const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
+  const handleWheel = (event: WheelEvent) => {
+    event.preventDefault();
     const point = toLocalPoint(event);
     lastPointerRef.current = point;
     const geometry = geometryRef.current;
@@ -1506,6 +1513,7 @@ export function TimetableCanvasBoard({
     }
     scheduleDraw();
   };
+  handleWheelRef.current = handleWheel;
 
   const resolvedHeaderLeftWidth = resolveLeftPaneWidth(
     leftPaneWidth,
@@ -1692,7 +1700,6 @@ export function TimetableCanvasBoard({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onLostPointerCapture={handlePointerCancel}
-        onWheel={handleWheel}
       />
 
       <div className="rk-timetable-a11y-mirror">

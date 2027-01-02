@@ -181,6 +181,7 @@ function createContextSpy() {
     textCalls,
     arcCalls,
     drawEvents,
+    translateCalls: ctx.translate.mock.calls,
   };
 }
 
@@ -447,14 +448,108 @@ describe('TimetableCanvasBoard', () => {
     expect(props.onResizeSlot).not.toHaveBeenCalled();
   });
 
-  it('scrolls left and right panes independently on wheel events', () => {
-    renderBoard();
-    const canvas = screen.getByTestId('timetable-canvas');
+  it('scrolls left and right panes independently on wheel events and prevents outer scroll', () => {
+    const raf = installRafQueue();
+    try {
+      const manyIssues = Array.from({ length: 12 }, (_, index) => (
+        makeEntity((index + 1) * 10, `Issue ${index + 1}`)
+      ));
+      renderBoard({
+        data: makeBoardData(manyIssues, manyIssues.map((item) => item.id)),
+        leftIssues: manyIssues,
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
 
-    expect(() => {
-      fireEvent.wheel(canvas, { clientX: 120, clientY: 100, deltaY: 120 });
-      fireEvent.wheel(canvas, { clientX: 520, clientY: 100, deltaY: 240 });
-    }).not.toThrow();
+      const leftBoundaryWheel = new WheelEvent('wheel', {
+        clientX: 120,
+        clientY: 100,
+        deltaY: -120,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(leftBoundaryWheel);
+      raf.flush();
+      expect(leftBoundaryWheel.defaultPrevented).toBe(true);
+      expect(spy.translateCalls.slice(-2)).toEqual([[0, -0], [0, -0]]);
+
+      const leftWheel = new WheelEvent('wheel', {
+        clientX: 120,
+        clientY: 100,
+        deltaY: 120,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(leftWheel);
+      raf.flush();
+      expect(leftWheel.defaultPrevented).toBe(true);
+      expect(spy.translateCalls.slice(-2)).toEqual([[0, -120], [0, -0]]);
+
+      const rightWheel = new WheelEvent('wheel', {
+        clientX: 520,
+        clientY: 100,
+        deltaY: 150,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(rightWheel);
+      raf.flush();
+      expect(rightWheel.defaultPrevented).toBe(true);
+      expect(spy.translateCalls.slice(-2)).toEqual([[0, -120], [0, -150]]);
+
+      const rightOverScrollWheel = new WheelEvent('wheel', {
+        clientX: 520,
+        clientY: 100,
+        deltaY: 500,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(rightOverScrollWheel);
+      raf.flush();
+      expect(rightOverScrollWheel.defaultPrevented).toBe(true);
+      expect(spy.translateCalls.slice(-2)).toEqual([[0, -120], [0, -198]]);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('registers a non-passive wheel listener on the canvas host and cleans it up on unmount', () => {
+    const addSpy = vi.spyOn(HTMLDivElement.prototype, 'addEventListener');
+    const removeSpy = vi.spyOn(HTMLDivElement.prototype, 'removeEventListener');
+    try {
+      const { unmount } = renderBoard();
+      const host = screen.getByTestId('timetable-timeline-dropzone');
+      const wheelCallIndex = addSpy.mock.calls.findIndex(
+        (call, index) => call[0] === 'wheel' && addSpy.mock.instances[index] === host,
+      );
+      const wheelRegistration = wheelCallIndex >= 0 ? addSpy.mock.calls[wheelCallIndex] : undefined;
+      expect(wheelRegistration?.[0]).toBe('wheel');
+      expect(wheelRegistration?.[2]).toEqual({ passive: false });
+      const registeredListener = wheelRegistration?.[1];
+
+      const hostBoundaryWheel = new WheelEvent('wheel', {
+        clientX: 520,
+        clientY: 100,
+        deltaY: -120,
+        bubbles: true,
+        cancelable: true,
+      });
+      host.dispatchEvent(hostBoundaryWheel);
+      expect(hostBoundaryWheel.defaultPrevented).toBe(true);
+
+      unmount();
+      const removedWheel = removeSpy.mock.calls.find(
+        (call, index) => (
+          addSpy.mock.instances[wheelCallIndex] === removeSpy.mock.instances[index]
+          && call[0] === 'wheel'
+          && call[1] === registeredListener
+        ),
+      );
+      expect(removedWheel?.[0]).toBe('wheel');
+      expect(removedWheel?.[1]).toBe(registeredListener);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
   });
 
   it('releases captured pointer once on drop and resets cursor to default', () => {

@@ -390,8 +390,14 @@ export function TimetableExecutionView({
   };
 
   return (
-    <section className="rk-timetable-exec" aria-label={labels.timetable_exec_title ?? "Today's Execution"}>
-      <div className="rk-timetable-exec-header-wrap">
+    <section
+      className="rk-timetable-exec"
+      aria-label={labels.timetable_exec_title ?? "Today's Execution"}
+    >
+      <div
+        data-testid="timetable-exec-header-wrap"
+        className="rk-timetable-exec-header-wrap"
+      >
         <header className="rk-timetable-exec-header">
           <div className="rk-timetable-exec-header-left">
             <h2 className="rk-timetable-exec-title">
@@ -556,6 +562,34 @@ export function TimetableExecutionView({
           </div>
         ) : null}
 
+        {feedback ? (
+          <div
+            className={`rk-timetable-feedback is-${feedback.kind}`}
+            role={feedback.kind === 'warning' ? 'alert' : 'status'}
+          >
+            <span>{feedback.message}</span>
+            <div className="rk-timetable-feedback-actions">
+              {feedback.openSettings ? (
+                <button
+                  type="button"
+                  className="rk-timetable-control-btn"
+                  onClick={onOpenSettings}
+                >
+                  {labels.timetable_heavy_open_settings ?? 'Open settings'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="rk-timetable-slot-remove"
+                aria-label={labels.close ?? 'Close'}
+                onClick={onClearFeedback}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {activeHeavyTemplate ? (
           <div className="rk-timetable-heavy-inline" role="dialog" aria-label={activeHeavyTemplate.name}>
             <div className="rk-timetable-heavy-inline-head">
@@ -624,34 +658,6 @@ export function TimetableExecutionView({
           />
         ) : null}
       </div>
-
-      {feedback ? (
-        <div
-          className={`rk-timetable-feedback is-${feedback.kind}`}
-          role={feedback.kind === 'warning' ? 'alert' : 'status'}
-        >
-          <span>{feedback.message}</span>
-          <div className="rk-timetable-feedback-actions">
-            {feedback.openSettings ? (
-              <button
-                type="button"
-                className="rk-timetable-control-btn"
-                onClick={onOpenSettings}
-              >
-                {labels.timetable_heavy_open_settings ?? 'Open settings'}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="rk-timetable-slot-remove"
-              aria-label={labels.close ?? 'Close'}
-              onClick={onClearFeedback}
-            >
-              ×
-            </button>
-          </div>
-        </div>
-      ) : null}
 
       <TimetableCanvasBoard
         data={data}

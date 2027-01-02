@@ -1863,6 +1863,12 @@
   height: auto;
 }
 
+.rk-root-fullwindow .rk-timetable-exec {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
 body.rk-kanban-fullwindow {
   overflow: hidden;
 }
@@ -2704,7 +2710,7 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 }
 
 .rk-root.rk-root-timetable { margin-top: 0; }
-.rk-timetable-exec { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--rk-bg-main); color: var(--rk-text-primary); }
+.rk-timetable-exec { position: relative; display: flex; flex-direction: column; height: calc(100vh - 120px); min-height: 480px; background: var(--rk-bg-main); color: var(--rk-text-primary); }
 .rk-root > [hidden] { display: none !important; }
 .rk-timetable-exec-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; box-sizing: border-box; min-height: 36px; padding: 0 16px 4px; border-bottom: 1px solid var(--rk-border); background: var(--rk-bg-surface); flex-shrink: 0; }
 .rk-timetable-exec-header-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex-shrink: 0; }
@@ -2720,9 +2726,8 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 .rk-timetable-header-divider { width: 1px; height: 22px; background: var(--rk-border); margin: 0 2px; flex-shrink: 0; }
 .rk-timetable-icon-btn { width: 32px; height: 32px; padding: 0; justify-content: center; flex-shrink: 0; }
 .rk-timetable-icon-btn.is-lightning { color: #f59e0b; }
-.rk-timetable-exec-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .rk-timetable-pane-bar-left { position: absolute; top: 0; left: 0; z-index: 2; display: flex; align-items: center; gap: 8px; width: 320px; height: 44px; min-width: 0; padding: 0 12px; box-sizing: border-box; border-right: 1px solid var(--rk-border); border-bottom: 1px solid var(--rk-border-light); background: var(--rk-bg-surface); }
-.rk-timetable-canvas-host { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--rk-bg-main); }
+.rk-timetable-canvas-host { position: relative; flex: 1; min-height: 0; overflow: hidden; overscroll-behavior: contain; background: var(--rk-bg-main); }
 .rk-timetable-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .rk-timetable-canvas.is-dragging { position: relative; z-index: 3; }
 .rk-timetable-a11y-mirror { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; white-space: nowrap; pointer-events: none; }
@@ -2776,7 +2781,7 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 .rk-timetable-slot-remove:focus-visible,
 .rk-timetable-subtask-toggle:focus-visible { outline: 2px solid var(--rk-primary); outline-offset: 2px; }
 
-.rk-timetable-exec-header-wrap { position: sticky; top: 0; z-index: 20; flex-shrink: 0; background: var(--rk-bg-surface); }
+.rk-timetable-exec-header-wrap { position: relative; z-index: 20; flex-shrink: 0; background: var(--rk-bg-surface); }
 .rk-timetable-floating-timer.is-interruption { border-color: var(--rk-warn-border); }
 .rk-timetable-floating-timer.is-overdue { border-color: var(--rk-danger-border); }
 .rk-timetable-play-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--rk-border-control); border-radius: 50%; background: var(--rk-bg-surface); color: var(--rk-brand-blue); font-size: 10px; line-height: 1; cursor: pointer; flex-shrink: 0; }
@@ -2831,7 +2836,6 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 .rk-timetable-rollover-item + .rk-timetable-rollover-item { border-top: 1px solid var(--rk-border-light); }
 .rk-timetable-rollover-item-min { font-weight: 600; color: var(--rk-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rk-timetable-rollover-note { margin: 0; font-size: 12px; color: var(--rk-text-secondary); }
-.rk-timetable-exec { position: relative; }
 
 .rk-timetable-heavy-menu-wrap { position: relative; }
 .rk-timetable-heavy-menu { position: absolute; top: 100%; right: 0; margin-top: 4px; min-width: 240px; max-width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--rk-border-strong); border-radius: 8px; background: var(--rk-bg-elevated); box-shadow: var(--rk-shadow-md); z-index: 45; }

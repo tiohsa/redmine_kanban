@@ -6,6 +6,7 @@ type UseCanvasLifecycleOptions = {
   draw: () => void;
   onResize: () => void;
   onEscape?: () => void;
+  onWheel?: (event: WheelEvent) => void;
 };
 
 export function useCanvasLifecycle({
@@ -13,16 +14,20 @@ export function useCanvasLifecycle({
   draw,
   onResize,
   onEscape,
+  onWheel,
 }: UseCanvasLifecycleOptions): () => void {
   const cancelFrameRef = useRef<(() => void) | null>(null);
   const drawRef = useRef(draw);
   const onResizeRef = useRef(onResize);
   const onEscapeRef = useRef(onEscape);
+  const onWheelRef = useRef(onWheel);
+  const hasWheelHandler = Boolean(onWheel);
 
   useLayoutEffect(() => {
     drawRef.current = draw;
     onResizeRef.current = onResize;
     onEscapeRef.current = onEscape;
+    onWheelRef.current = onWheel;
   });
 
   const scheduleDraw = useCallback(() => {
@@ -62,6 +67,16 @@ export function useCanvasLifecycle({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !hasWheelHandler) return undefined;
+    const handleWheel = (event: WheelEvent) => {
+      onWheelRef.current?.(event);
+    };
+    host.addEventListener('wheel', handleWheel, { passive: false });
+    return () => host.removeEventListener('wheel', handleWheel);
+  }, [hostRef, hasWheelHandler]);
 
   return scheduleDraw;
 }

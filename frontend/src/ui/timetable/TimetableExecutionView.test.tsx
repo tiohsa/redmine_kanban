@@ -822,24 +822,43 @@ describe('TimetableExecutionView', () => {
     expect(screen.getByTestId('timetable-out-of-range-notice').textContent).toBe('範囲外の予定が 2 件あります');
   });
 
-  it('pins the execution header wrap as sticky above canvas dragging and below rollover modal', () => {
+  it('uses a viewport-bounded flex layout with header wrap above canvas dragging and below rollover modal', () => {
     const readZIndex = (selectorPattern: RegExp): number => {
       const match = cssContent.match(selectorPattern);
       return Number(match?.[1]);
     };
 
+    const execRule = cssContent.match(/(?<!\.rk-root-fullwindow\s)\.rk-timetable-exec\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(execRule).toMatch(/display:\s*flex;/);
+    expect(execRule).toMatch(/flex-direction:\s*column;/);
+    expect(execRule).toMatch(/height:\s*calc\(100vh - 120px\);/);
+    expect(execRule).toMatch(/min-height:\s*480px;/);
+    expect(execRule).not.toMatch(/overflow:\s*hidden/);
+
+    const fullWindowExecRule = cssContent.match(/\.rk-root-fullwindow\s+\.rk-timetable-exec\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(fullWindowExecRule).toMatch(/flex:\s*1;/);
+    expect(fullWindowExecRule).toMatch(/min-height:\s*0;/);
+    expect(fullWindowExecRule).toMatch(/height:\s*auto;/);
+
+    const canvasHostRule = cssContent.match(/\.rk-timetable-canvas-host\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(canvasHostRule).toMatch(/flex:\s*1;/);
+    expect(canvasHostRule).toMatch(/min-height:\s*0;/);
+    expect(canvasHostRule).toMatch(/overflow:\s*hidden;/);
+    expect(cssContent).not.toContain('.rk-timetable-exec-body');
+
     const headerWrapRule = cssContent.match(/\.rk-timetable-exec-header-wrap\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(headerWrapRule).toMatch(/position:\s*sticky;/);
-    expect(headerWrapRule).toMatch(/top:\s*0;/);
+    expect(headerWrapRule).toMatch(/position:\s*relative;/);
+    expect(headerWrapRule).toMatch(/flex-shrink:\s*0;/);
     expect(headerWrapRule).toMatch(/background:\s*var\(--rk-bg-surface\);/);
+
+    expect(cssContent).not.toContain('.rk-timetable-exec-header-wrap.is-pinned');
+    expect(cssContent).not.toContain('.rk-timetable-exec-header-sentinel');
+    expect(cssContent).not.toContain('.rk-timetable-exec-header-spacer');
 
     const draggingZ = readZIndex(/\.rk-timetable-canvas\.is-dragging\s*\{[^}]*z-index:\s*(\d+);/);
     const headerWrapZ = readZIndex(/\.rk-timetable-exec-header-wrap\s*\{[^}]*z-index:\s*(\d+);/);
     const rolloverZ = readZIndex(/\.rk-timetable-rollover-backdrop\s*\{[^}]*z-index:\s*(\d+);/);
     expect(draggingZ < headerWrapZ && headerWrapZ < rolloverZ).toBe(true);
-
-    const execRule = cssContent.match(/\.rk-timetable-exec\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(execRule).not.toMatch(/overflow:\s*hidden/);
   });
 
   it('syncs header day switcher buttons with maxTimelineDays, clamps active selection, and persists changes', () => {
@@ -1081,5 +1100,68 @@ describe('TimetableExecutionView', () => {
     expect(screen.getByTestId('timetable-out-of-range-notice').textContent).toBe(
       '1 item(s) are outside the timeline range and hidden.',
     );
+  });
+
+  function renderPinnedHeaderFixture(extraProps: Partial<ComponentProps<typeof TimetableExecutionView>> = {}) {
+    return render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          fixedBands: [],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        {...extraProps}
+      />,
+    );
+  }
+
+  it('keeps header wrap static without sentinel, spacer, or dynamic pinning styles on scroll and resize', () => {
+    const { container } = renderPinnedHeaderFixture();
+    const headerWrap = screen.getByTestId('timetable-exec-header-wrap');
+
+    expect(container.querySelector('.rk-timetable-exec-header-sentinel')).toBeNull();
+    expect(screen.queryByTestId('timetable-header-spacer')).toBeNull();
+    expect(headerWrap.classList.contains('is-pinned')).toBe(false);
+    expect(headerWrap.style.left).toBe('');
+    expect(headerWrap.style.width).toBe('');
+
+    fireEvent.scroll(window);
+    fireEvent.resize(window);
+
+    expect(container.querySelector('.rk-timetable-exec-header-sentinel')).toBeNull();
+    expect(screen.queryByTestId('timetable-header-spacer')).toBeNull();
+    expect(headerWrap.classList.contains('is-pinned')).toBe(false);
+    expect(headerWrap.style.left).toBe('');
+    expect(headerWrap.style.width).toBe('');
+  });
+
+  it('renders feedback banner inside the header wrapper', () => {
+    renderPinnedHeaderFixture({
+      feedback: { kind: 'warning', message: 'Status update failed' },
+    });
+
+    const headerWrap = screen.getByTestId('timetable-exec-header-wrap');
+    expect(within(headerWrap).getByRole('alert').textContent).toContain('Status update failed');
   });
 });
