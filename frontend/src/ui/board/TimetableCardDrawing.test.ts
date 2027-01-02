@@ -4,9 +4,11 @@ import { buildTrackerCatalog } from '../../model/issue/issue';
 import type { Rect } from './canvasGeometry';
 import {
   DARK_PRIORITY_PALETTE,
+  drawCurrentTimeLine,
   drawTimetableCard,
   drawTimetableSlotCard,
   LIGHT_PRIORITY_PALETTE,
+  resolveTimetableVisualPalette,
   type CanvasTheme,
 } from './CanvasDrawing';
 import { getMetrics } from './metrics';
@@ -618,5 +620,38 @@ describe('drawTimetableSlotCard', () => {
 
     expect(spy.fillShadows[0]?.fillStyle).toBe('#1e293b');
     expect(spy.strokeRecords).toContainEqual({ strokeStyle: '#4e5d73', lineWidth: 1 });
+  });
+});
+
+describe('resolveTimetableVisualPalette and drawCurrentTimeLine', () => {
+  const theme = makeTheme();
+
+  it('exposes theme.danger as currentTimeLine in both light and dark palettes', () => {
+    const darkTheme: CanvasTheme = { ...theme, danger: '#f87171' };
+
+    expect(resolveTimetableVisualPalette(theme, 'light').currentTimeLine).toBe(theme.danger);
+    expect(resolveTimetableVisualPalette(darkTheme, 'dark').currentTimeLine).toBe('#f87171');
+  });
+
+  it('draws a solid horizontal line and left-end dot in the requested color', () => {
+    const spy = createContextSpy();
+
+    drawCurrentTimeLine(spy.ctx, { x: 376, width: 572, y: 147, color: '#ef4444' });
+
+    expect(spy.ctx.moveTo).toHaveBeenCalledWith(376, 147);
+    expect(spy.ctx.lineTo).toHaveBeenCalledWith(948, 147);
+    expect(spy.strokeRecords).toContainEqual({ strokeStyle: '#ef4444', lineWidth: 2 });
+    expect(spy.ctx.arc).toHaveBeenCalledWith(376, 147, 4, 0, Math.PI * 2);
+    expect(spy.fillStyles).toContain('#ef4444');
+  });
+
+  it.each([0, -20])('skips drawing when width is non-positive (%d)', (width) => {
+    const spy = createContextSpy();
+
+    drawCurrentTimeLine(spy.ctx, { x: 376, width, y: 147, color: '#ef4444' });
+
+    expect(spy.strokeRecords).toEqual([]);
+    expect(spy.fillStyles).toEqual([]);
+    expect(spy.ctx.arc).not.toHaveBeenCalled();
   });
 });

@@ -108,7 +108,11 @@ export type TimetableVisualPalette = {
   fixedBandBg: string;
   fixedBandBorder: string;
   fixedBandText: string;
+  currentTimeLine: string;
 };
+
+const CURRENT_TIME_LINE_WIDTH = 2;
+const CURRENT_TIME_DOT_RADIUS = 4;
 
 export function resolveTimetableVisualPalette(
   theme: CanvasTheme,
@@ -125,6 +129,7 @@ export function resolveTimetableVisualPalette(
       fixedBandBg: '#162032',
       fixedBandBorder: theme.border,
       fixedBandText: theme.textSecondary,
+      currentTimeLine: theme.danger,
     };
   }
   return {
@@ -137,7 +142,32 @@ export function resolveTimetableVisualPalette(
     fixedBandBg: '#f1f5f9',
     fixedBandBorder: '#cbd5e1',
     fixedBandText: '#64748b',
+    currentTimeLine: theme.danger,
   };
+}
+
+export function drawCurrentTimeLine(
+  ctx: CanvasRenderingContext2D,
+  params: { x: number; width: number; y: number; color: string },
+): void {
+  const { x, width, y, color } = params;
+  if (width <= 0) return;
+  ctx.save();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.setLineDash([]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = CURRENT_TIME_LINE_WIDTH;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + width, y);
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, CURRENT_TIME_DOT_RADIUS, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawPlayButton(

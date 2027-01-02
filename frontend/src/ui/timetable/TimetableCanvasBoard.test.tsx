@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardData, BoardIssueEntity } from '../../model/board/types';
 import { createEmptyTimetableDailyState } from '../../model/timetable/defaults';
 import { placeOrMoveSlot } from '../../model/timetable/domain';
 import type { FixedBand, TimetableDailyState } from '../../model/timetable/types';
 import { TimetableCanvasBoard } from './TimetableCanvasBoard';
+import { minutesToTimelineY } from './timetableCanvasLayout';
 
 function createContextSpy() {
   const drawnTexts: string[] = [];
@@ -26,6 +27,8 @@ function createContextSpy() {
   }> = [];
   const lineStrokes: Array<{ y: number; strokeStyle: string; dash: number[]; lineWidth: number }> = [];
   const textFills: Array<{ text: string; fillStyle: string }> = [];
+  const arcCalls: Array<{ x: number; y: number; radius: number }> = [];
+  const drawEvents: Array<{ kind: 'line' | 'text' | 'overlay'; strokeStyle?: string; y?: number; text?: string }> = [];
   let pathMinX = Number.POSITIVE_INFINITY;
   let pathMaxX = Number.NEGATIVE_INFINITY;
   let pathMinY = Number.POSITIVE_INFINITY;
@@ -73,7 +76,9 @@ function createContextSpy() {
       recordPoint(cpx, cpy);
       recordPoint(x, y);
     }),
-    arc: vi.fn(),
+    arc: vi.fn((x: number, y: number, radius: number) => {
+      arcCalls.push({ x, y, radius });
+    }),
     rect: vi.fn((x: number, y: number, w: number, h: number) => {
       recordPoint(x, y);
       recordPoint(x + w, y + h);
@@ -106,6 +111,7 @@ function createContextSpy() {
     fill: vi.fn(() => {
       if (ctx.globalAlpha === 0.9 && Number.isFinite(pathMinY) && Number.isFinite(pathMaxY)) {
         overlayCardFills.push({ topY: pathMinY, bottomY: pathMaxY });
+        drawEvents.push({ kind: 'overlay', y: pathMinY });
       }
     }),
     stroke: vi.fn(() => {
@@ -117,6 +123,7 @@ function createContextSpy() {
             dash: [...currentDash],
             lineWidth: ctx.lineWidth,
           });
+          drawEvents.push({ kind: 'line', strokeStyle: String(ctx.strokeStyle), y: pathMinY });
         } else if (currentDash.length > 0 && pathMaxY > pathMinY && pathMaxX > pathMinX) {
           dashedStrokeRects.push({
             leftX: pathMinX,
@@ -130,6 +137,7 @@ function createContextSpy() {
     fillText: vi.fn((text: string) => {
       drawnTexts.push(text);
       textFills.push({ text, fillStyle: String(ctx.fillStyle) });
+      drawEvents.push({ kind: 'text', text });
       if (ctx.globalAlpha === 0.9) {
         overlayTexts.push(text);
       }
@@ -156,6 +164,8 @@ function createContextSpy() {
     fillRectCalls,
     lineStrokes,
     textFills,
+    arcCalls,
+    drawEvents,
   };
 }
 
@@ -1095,5 +1105,149 @@ describe('TimetableCanvasBoard', () => {
     } finally {
       raf.restore();
     }
+  });
+
+  describe('current time line', () => {
+    const originalVisibilityState = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+    const localTime = (hour: number, minute: number, second = 0) =>
+      new Date(2027, 0, 2, hour, minute, second, 0);
+
+    const findCurrentTimeLines = (color = '#ef4444') =>
+      spy.lineStrokes.filter((line) => line.strokeStyle === color && line.lineWidth === 2 && line.dash.length === 0);
+
+    const clearDrawSpy = () => {
+      spy.lineStrokes.length = 0;
+      spy.arcCalls.length = 0;
+      spy.drawEvents.length = 0;
+      spy.drawnTexts.length = 0;
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(localTime(10, 30, 0));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      if (originalVisibilityState) {
+        Object.defineProperty(document, 'visibilityState', originalVisibilityState);
+      }
+    });
+
+    it('draws the red line and left dot above placed slots in light theme', () => {
+      const slotState = {
+        ...createEmptyTimetableDailyState('2027-01-02', 100),
+        slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 } },
+      };
+      renderBoard({ colorTheme: 'light', dailyState: slotState });
+
+      const expectedY = minutesToTimelineY(630);
+      const lineIndex = spy.drawEvents.findIndex(
+        (event) => event.kind === 'line' && event.strokeStyle === '#ef4444' && event.y === expectedY,
+      );
+      const slotTextIndex = spy.drawEvents.findIndex(
+        (event) => event.kind === 'text' && event.text?.includes('#10'),
+      );
+
+      expect(findCurrentTimeLines('#ef4444')).toEqual([{ y: expectedY, strokeStyle: '#ef4444', dash: [], lineWidth: 2 }]);
+      expect(spy.arcCalls).toContainEqual({ x: 376, y: expectedY, radius: 4 });
+      expect(lineIndex).toBeGreaterThan(slotTextIndex);
+    });
+
+    it('updates automatically when a minute passes and when the tab becomes visible', () => {
+      renderBoard({ colorTheme: 'light' });
+
+      clearDrawSpy();
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      const afterMinute = findCurrentTimeLines('#ef4444');
+      expect(afterMinute[afterMinute.length - 1]?.y).toBe(minutesToTimelineY(631));
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      vi.setSystemTime(localTime(11, 15, 0));
+      clearDrawSpy();
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      const afterVisibility = findCurrentTimeLines('#ef4444');
+      expect(afterVisibility[afterVisibility.length - 1]?.y).toBe(minutesToTimelineY(675));
+    });
+
+    it('positions the line using a custom timelineRange', () => {
+      const range = { startMinutes: 420, endMinutes: 1200 };
+      vi.setSystemTime(localTime(8, 0, 0));
+
+      renderBoard({ colorTheme: 'light', timelineRange: range });
+
+      expect(findCurrentTimeLines('#ef4444').map((line) => line.y)).toEqual([minutesToTimelineY(480, range)]);
+    });
+
+    it('uses the dark theme danger color when colorTheme is dark', () => {
+      renderBoard({ colorTheme: 'dark' });
+
+      expect(findCurrentTimeLines('#f87171').map((line) => line.y)).toEqual([minutesToTimelineY(630)]);
+      expect(findCurrentTimeLines('#ef4444')).toEqual([]);
+    });
+
+    it.each([
+      [8, 59],
+      [18, 1],
+    ])('hides the line when current time %i:%i is outside the default range', (hour, minute) => {
+      vi.setSystemTime(localTime(hour, minute, 0));
+
+      renderBoard({ colorTheme: 'light' });
+
+      expect(findCurrentTimeLines('#ef4444')).toEqual([]);
+      expect(spy.arcCalls).toEqual([]);
+    });
+
+    it.each([
+      [9, 0, 540],
+      [18, 0, 1080],
+    ])('shows the line at range boundary %i:%i', (hour, minute, minutes) => {
+      vi.setSystemTime(localTime(hour, minute, 0));
+
+      renderBoard({ colorTheme: 'light' });
+
+      expect(findCurrentTimeLines('#ef4444').map((line) => line.y)).toEqual([minutesToTimelineY(minutes)]);
+    });
+
+    it('keeps slots interactive and renders drag preview and indicator above the red line', () => {
+      const raf = installRafQueue();
+      const onPlaceOrMoveSlot = vi.fn();
+      const slotState = {
+        ...createEmptyTimetableDailyState('2027-01-02', 100),
+        slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 } },
+      };
+      try {
+        renderBoard({ colorTheme: 'light', dailyState: slotState, onPlaceOrMoveSlot });
+        const canvas = screen.getByTestId('timetable-canvas');
+        const slotCenterY = minutesToTimelineY(630);
+
+        fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 520, clientY: slotCenterY, button: 0 });
+        clearDrawSpy();
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: slotCenterY + 45 });
+        raf.flush();
+
+        const redLineIndex = spy.drawEvents.findIndex(
+          (event) => event.kind === 'line' && event.strokeStyle === '#ef4444',
+        );
+        const overlayIndex = spy.drawEvents.findIndex((event) => event.kind === 'overlay');
+        const badgeIndex = spy.drawEvents.findIndex(
+          (event) => event.kind === 'text' && event.text?.includes('10:30 – 11:30'),
+        );
+        expect(redLineIndex).toBeGreaterThanOrEqual(0);
+        expect(overlayIndex).toBeGreaterThan(redLineIndex);
+        expect(badgeIndex).toBeGreaterThan(redLineIndex);
+
+        fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: slotCenterY + 45 });
+        expect(onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 630, 60);
+      } finally {
+        raf.restore();
+      }
+    });
   });
 });

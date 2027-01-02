@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useCanvasLifecycle } from '../../application/runtime/useCanvasLifecycle';
+import { useCurrentTimeMinutes } from '../../application/timetable/useCurrentTimeMinutes';
 import type { BoardData, BoardIssueEntity, Issue, Subtask } from '../../model/board/types';
 import { buildTrackerCatalog } from '../../model/issue/issue';
 import {
@@ -30,6 +31,7 @@ import {
 } from '../board/canvasInteraction';
 import {
   createSubjectLineMeasurer,
+  drawCurrentTimeLine,
   drawTimetableCard,
   drawTimetableSlotCard,
   readTheme,
@@ -298,6 +300,7 @@ export function TimetableCanvasBoard({
   const [cursor, setCursor] = useState<TimetableCursor>('default');
   const [isDragging, setIsDragging] = useState(false);
   const [measuredCanvasWidth, setMeasuredCanvasWidth] = useState<number | undefined>(undefined);
+  const currentTimeMinutes = useCurrentTimeMinutes();
   const leftTopInset = leftPaneHeader ? LEFT_PANE_HEADER_HEIGHT : 0;
 
   const applyCursor = useCallback((next: TimetableCursor) => {
@@ -773,6 +776,15 @@ export function TimetableCanvasBoard({
       });
     }
 
+    if (currentTimeMinutes >= timelineRange.startMinutes && currentTimeMinutes <= timelineRange.endMinutes) {
+      drawCurrentTimeLine(ctx, {
+        x: dropX,
+        width: dropW,
+        y: minutesToTimelineY(currentTimeMinutes, timelineRange),
+        color: palette.currentTimeLine,
+      });
+    }
+
     if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes !== null) {
       const snappedStart = pointerState.previewStartMinutes;
       const clampedDuration = Math.min(pointerState.durationMinutes, timelineRange.endMinutes - snappedStart);
@@ -866,6 +878,7 @@ export function TimetableCanvasBoard({
     cardDisplayMode,
     cardIssueById,
     colorTheme,
+    currentTimeMinutes,
     dailyState,
     data,
     entityById,

@@ -1581,6 +1581,7 @@ function drawBadge(
 }
 
 export {
+  drawCurrentTimeLine,
   drawTimetableCard,
   drawTimetableSlotCard,
   resolveTimetableVisualPalette,
