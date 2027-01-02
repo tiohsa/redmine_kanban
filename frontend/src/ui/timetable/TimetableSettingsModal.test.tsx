@@ -445,4 +445,58 @@ describe('TimetableSettingsModal', () => {
     expect((screen.getByLabelText('Max timeline days') as HTMLSelectElement).value).toBe('3');
     remount.unmount();
   });
+
+  it('renders weekday chips Mon-Sun all pressed by default and persists visibleWeekdays', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const group = screen.getByRole('group', { name: 'Timeline weekdays' });
+    const buttons = Array.from(group.querySelectorAll('button'));
+    expect(buttons.map((btn) => btn.getAttribute('data-testid'))).toEqual([
+      'timetable-weekday-chip-1',
+      'timetable-weekday-chip-2',
+      'timetable-weekday-chip-3',
+      'timetable-weekday-chip-4',
+      'timetable-weekday-chip-5',
+      'timetable-weekday-chip-6',
+      'timetable-weekday-chip-0',
+    ]);
+    expect(buttons.every((btn) => btn.getAttribute('aria-pressed') === 'true')).toBe(true);
+
+    fireEvent.click(screen.getByTestId('timetable-weekday-chip-6'));
+    fireEvent.click(screen.getByTestId('timetable-weekday-chip-0'));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.visibleWeekdays).toEqual([1, 2, 3, 4, 5]);
+    view.unmount();
+  });
+
+  it('prevents deselecting the last remaining visible weekday chip', async () => {
+    localStorage.setItem(
+      'rk_timetable_settings:/projects/demo/kanban:user:7',
+      JSON.stringify({
+        version: 1,
+        updatedAt: 100,
+        intakeIssueId: null,
+        defaultActivityId: null,
+        startStatusId: null,
+        completeStatusId: null,
+        targetStatusIds: [2],
+        visibleWeekdays: [1],
+      }),
+    );
+    renderWithQueryClient(true, vi.fn());
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const monday = screen.getByTestId('timetable-weekday-chip-1');
+    expect(monday.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(monday);
+    expect(monday.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.visibleWeekdays).toEqual([1]);
+  });
 });

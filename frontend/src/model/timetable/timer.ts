@@ -4,8 +4,31 @@ import type {
   TimelineRange,
   TimetableDailyLog,
   TimetableDailyState,
+  TimetableSlot,
   TimetableTimerState,
 } from './types';
+
+function findSlotEntry(
+  slots: Record<string, TimetableSlot>,
+  issueId: number,
+  slotId?: string | null,
+): [string, TimetableSlot] | null {
+  if (typeof slotId === 'string' && slotId.trim().length > 0) {
+    const candidate = slots[slotId];
+    return candidate && candidate.issueId === issueId ? [slotId, candidate] : null;
+  }
+  const baseKey = String(issueId);
+  const exact = slots[baseKey];
+  if (exact && exact.issueId === issueId) {
+    return [baseKey, exact];
+  }
+  for (const [key, slot] of Object.entries(slots)) {
+    if (slot.issueId === issueId) {
+      return [key, slot];
+    }
+  }
+  return null;
+}
 
 const IDLE_TIMER: TimetableTimerState = {
   mode: 'idle',
@@ -60,14 +83,19 @@ export function formatElapsedClock(totalSeconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-export function canStartFocusTimer(state: TimetableDailyState, issueId: number): boolean {
-  return Boolean(state.slots[String(issueId)]);
+export function canStartFocusTimer(
+  state: TimetableDailyState,
+  issueId: number,
+  slotId?: string | null,
+): boolean {
+  return findSlotEntry(state.slots, issueId, slotId) !== null;
 }
 
 export function startFocusTimer(
   state: TimetableDailyState,
   issueId: number,
   now: number,
+  slotId?: string | null,
 ): TimetableDailyState {
   const nextLogs = accumulateActiveElapsed(state, now);
   return {
@@ -77,6 +105,7 @@ export function startFocusTimer(
     timer: {
       mode: 'focus',
       issueId,
+      ...(typeof slotId === 'string' && slotId.trim().length > 0 ? { slotId: slotId.trim() } : {}),
       returnIssueId: null,
       startedAt: now,
     },
@@ -297,28 +326,40 @@ export function extendActiveSlot(
   issueId: number,
   now: number,
   range: TimelineRange = DEFAULT_TIMELINE_RANGE,
+  slotId?: string | null,
 ): TimetableDailyState {
   const key = String(issueId);
-  const slot = state.slots[key];
+  const entry = findSlotEntry(state.slots, issueId, slotId ?? state.timer.slotId);
   const prevLog = readLog(state.dailyLogs, issueId);
 
-  const nextSlots = slot
-    ? {
+  let nextSlots = state.slots;
+  let nextSlotsByDate = state.slotsByDate;
+  if (entry) {
+    const [slotKey, slot] = entry;
+    const extendedSlot: TimetableSlot = {
+      ...slot,
+      durationMinutes: Math.max(
+        slot.durationMinutes,
+        Math.min(range.endMinutes - slot.startMinutes, slot.durationMinutes + TIMELINE_SNAP_MINUTES),
+      ),
+    };
+    nextSlots = {
       ...state.slots,
-      [key]: {
-        ...slot,
-        durationMinutes: Math.max(
-          slot.durationMinutes,
-          Math.min(range.endMinutes - slot.startMinutes, slot.durationMinutes + TIMELINE_SNAP_MINUTES),
-        ),
-      },
+      [slotKey]: extendedSlot,
+    };
+    if (state.slotsByDate) {
+      nextSlotsByDate = {
+        ...state.slotsByDate,
+        [state.date]: nextSlots,
+      };
     }
-    : state.slots;
+  }
 
   return {
     ...state,
     updatedAt: now,
     slots: nextSlots,
+    ...(nextSlotsByDate !== undefined ? { slotsByDate: nextSlotsByDate } : {}),
     dailyLogs: {
       ...state.dailyLogs,
       [key]: {
@@ -333,10 +374,11 @@ export function isActiveSlotOverdue(state: TimetableDailyState, now: number): bo
   if (state.timer.mode === 'idle' || state.timer.issueId === null) {
     return false;
   }
-  const slot = state.slots[String(state.timer.issueId)];
-  if (!slot) {
+  const entry = findSlotEntry(state.slots, state.timer.issueId, state.timer.slotId);
+  if (!entry) {
     return false;
   }
+  const [, slot] = entry;
   const totalSeconds = readLog(state.dailyLogs, state.timer.issueId).unrecordedSeconds
     + getElapsedSeconds(state.timer, now);
   return totalSeconds >= slot.durationMinutes * 60;
@@ -353,4 +395,25 @@ export function getUnrecordedIssueIds(state: TimetableDailyState): number[] {
     }
   }
   return ids.sort((a, b) => a - b);
+}
+
+export function findNextUnexecutedSlot(
+  state: TimetableDailyState,
+  closedIssueIds?: ReadonlySet<number>,
+): { slotKey: string; slot: TimetableSlot } | null {
+  const candidates = Object.entries(state.slots)
+    .filter(([, slot]) => {
+      if (closedIssueIds?.has(slot.issueId)) return false;
+      const log = readLog(state.dailyLogs, slot.issueId);
+      return log.recordedSeconds === 0 && log.unrecordedSeconds === 0;
+    })
+    .sort(([aKey, a], [bKey, b]) => (
+      a.startMinutes - b.startMinutes
+      || a.issueId - b.issueId
+      || aKey.localeCompare(bKey)
+    ));
+
+  if (candidates.length === 0) return null;
+  const [slotKey, slot] = candidates[0];
+  return { slotKey, slot };
 }

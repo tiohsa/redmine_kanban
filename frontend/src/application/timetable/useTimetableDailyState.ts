@@ -12,7 +12,9 @@ import {
 import { DEFAULT_SLOT_DURATION_MINUTES, DEFAULT_TIMELINE_SNAP_MINUTES } from '../../model/timetable/defaults';
 import {
   DEFAULT_TIMELINE_RANGE,
+  addSlotOnDate as addSlotOnDateModel,
   clearUnclosedSlots,
+  moveSlotByIdOnDate as moveSlotByIdOnDateModel,
   needsRolloverConfirmation,
   parseTimetableDailyState,
   placeOrMoveSlot,
@@ -20,8 +22,10 @@ import {
   prependExtraIssueId,
   removeDeletedIssues,
   removeSlot,
+  removeSlotByIdOnDate as removeSlotByIdOnDateModel,
   removeSlotOnDate,
   resizeSlot,
+  resizeSlotByIdOnDate as resizeSlotByIdOnDateModel,
   resizeSlotOnDate,
   resolveDefaultSlotDurationMinutes,
   rolloverYesterdayOpenSlotsToToday,
@@ -240,6 +244,37 @@ export function useTimetableDailyState({
     [updateState],
   );
 
+  const addSlotOnDate = useCallback(
+    (date: string, issueId: number, startMinutes: number, durationMinutes?: number) => {
+      requestBrowserNotificationPermission();
+      const resolvedDuration = durationMinutes ?? resolveDefaultSlotDurationMinutes(defaultSlotDurationMinutes);
+      updateState((current, now) => addSlotOnDateModel(current, date, issueId, startMinutes, resolvedDuration, now, snapMinutes, timelineRange));
+    },
+    [defaultSlotDurationMinutes, snapMinutes, timelineRange, updateState],
+  );
+
+  const moveSlotByIdOnDate = useCallback(
+    (sourceDate: string, slotId: string, targetDate: string, startMinutes: number) => {
+      requestBrowserNotificationPermission();
+      updateState((current, now) => moveSlotByIdOnDateModel(current, sourceDate, slotId, targetDate, startMinutes, now, snapMinutes, timelineRange));
+    },
+    [snapMinutes, timelineRange, updateState],
+  );
+
+  const resizeSlotByIdOnDate = useCallback(
+    (date: string, slotId: string, nextDurationMinutes: number) => {
+      updateState((current, now) => resizeSlotByIdOnDateModel(current, date, slotId, nextDurationMinutes, now, snapMinutes, timelineRange));
+    },
+    [snapMinutes, timelineRange, updateState],
+  );
+
+  const removeSlotByIdOnDate = useCallback(
+    (date: string, slotId: string) => {
+      updateState((current, now) => removeSlotByIdOnDateModel(current, date, slotId, now));
+    },
+    [updateState],
+  );
+
   const removeDeleted = useCallback(
     (issueIds: readonly number[]) => {
       updateState((current, now) => removeDeletedIssues(current, issueIds, now));
@@ -285,10 +320,14 @@ export function useTimetableDailyState({
     updateState,
     placeOrMove,
     placeOrMoveOnDate,
+    addSlotOnDate,
+    moveSlotByIdOnDate,
     resize,
     resizeOnDate,
+    resizeSlotByIdOnDate,
     remove,
     removeOnDate,
+    removeSlotByIdOnDate,
     removeDeletedIssues: removeDeleted,
     clearUnclosed,
     rolloverYesterdayToToday,

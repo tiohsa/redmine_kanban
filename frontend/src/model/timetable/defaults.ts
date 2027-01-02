@@ -5,6 +5,7 @@ import {
   type TimetableMaxDays,
   type TimetableSettings,
   type TimetableStatusOption,
+  type TimetableWeekday,
 } from './types';
 
 export const TIMELINE_START_MINUTES = 540;
@@ -23,6 +24,8 @@ export const MIN_TIMELINE_DAYS = 1;
 export const MAX_TIMELINE_DAYS = 5;
 export const DEFAULT_MAX_TIMELINE_DAYS: TimetableMaxDays = 5;
 export const DEFAULT_DISPLAY_TIMELINE_DAYS: TimetableMaxDays = 1;
+export const DEFAULT_VISIBLE_WEEKDAYS: readonly TimetableWeekday[] = [0, 1, 2, 3, 4, 5, 6];
+export const TIMELINE_WEEKDAY_DISPLAY_ORDER: readonly TimetableWeekday[] = [1, 2, 3, 4, 5, 6, 0];
 export const DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT = true;
 export const MIN_SLOT_DURATION_MINUTES = 15;
 export const RECOMMENDED_MAX_SLOT_DURATION_MINUTES = 90;

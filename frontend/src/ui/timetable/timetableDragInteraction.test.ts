@@ -226,7 +226,7 @@ describe('timetableDragInteraction', () => {
 
     const dragged = advanceTimetablePointer(pressed, { x: dropzone.x + 100, y: dropzone.y + 95 }, dropzone, 0, null, 1);
     const dropResult = finishTimetablePointer(dragged);
-    expect(dropResult.action).toEqual({ kind: 'place_or_move', issueId: 10, startMinutes: 597, durationMinutes: 45 });
+    expect(dropResult.action).toEqual({ kind: 'place_or_move', issueId: 10, startMinutes: 597, durationMinutes: 45, source: 'slot' });
   });
 
   it('snaps resize duration to configurable steps and clamps between 15m and 18:00', () => {
@@ -441,6 +441,8 @@ describe('timetableDragInteraction multi-day columns', () => {
       startMinutes: 600,
       durationMinutes: 45,
       date: '2026-05-11',
+      source: 'slot',
+      sourceDate: '2026-05-10',
     });
   });
 
@@ -512,9 +514,83 @@ describe('timetableDragInteraction multi-day columns', () => {
       startMinutes: 600,
       durationMinutes: 30,
       date: '2026-05-10',
+      source: 'slot',
+      sourceDate: '2026-05-09',
     });
 
     const backToYesterday = advanceTimetablePointer(fromYesterday, { x: 430, y: 175 }, dropzone, 0, leftPane, 15, range, columnsWithRoles);
     expect(finishTimetablePointer(backToYesterday).action).toEqual({ kind: 'cancel' });
+  });
+
+  it('propagates source, sourceDate, and slotId across place_or_move, remove_slot, and resize actions', () => {
+    const slotDrag = startTimetableCardPress({
+      issueId: 10,
+      slotId: '10#2',
+      source: 'slot',
+      sourceDate: '2026-05-10',
+      pointerId: 10,
+      point: { x: 580, y: 130 },
+      offset: { x: 10, y: 0 },
+      durationMinutes: 45,
+    });
+    const overNextDay = advanceTimetablePointer(slotDrag, { x: 800, y: 130 }, dropzone, 0, leftPane, 15, range, [
+      { date: '2026-05-10', dropzoneRect: { x: 566, y: 40, width: 190, height: 810 }, role: 'today' as const },
+      { date: '2026-05-11', dropzoneRect: { x: 756, y: 40, width: 190, height: 810 }, role: 'future' as const },
+    ]);
+    expect(finishTimetablePointer(overNextDay).action).toEqual({
+      kind: 'place_or_move',
+      issueId: 10,
+      startMinutes: 600,
+      durationMinutes: 45,
+      date: '2026-05-11',
+      source: 'slot',
+      sourceDate: '2026-05-10',
+      slotId: '10#2',
+    });
+
+    const overLeft = advanceTimetablePointer(slotDrag, { x: 100, y: 130 }, dropzone, 0, leftPane, 15, range);
+    expect(finishTimetablePointer(overLeft).action).toEqual({
+      kind: 'remove_slot',
+      issueId: 10,
+      date: '2026-05-10',
+      slotId: '10#2',
+    });
+
+    const resize = startTimetableResize({
+      issueId: 10,
+      slotId: '10#2',
+      date: '2026-05-10',
+      pointerId: 11,
+      startY: 130,
+      startMinutes: 600,
+      initialDurationMinutes: 30,
+    });
+    const resized = advanceTimetablePointer(resize, { x: 580, y: 175 }, dropzone, 0, leftPane, 15, range);
+    expect(finishTimetablePointer(resized).action).toEqual({
+      kind: 'resize',
+      issueId: 10,
+      durationMinutes: 60,
+      date: '2026-05-10',
+      slotId: '10#2',
+    });
+  });
+
+  it('sets source: left on place_or_move actions dragged from the left pane', () => {
+    const leftDrag = startTimetableCardPress({
+      issueId: 10,
+      source: 'left',
+      pointerId: 12,
+      point: { x: 100, y: 100 },
+      offset: { x: 10, y: 0 },
+      durationMinutes: 30,
+    });
+    const overTimeline = advanceTimetablePointer(leftDrag, { x: 420, y: 130 }, dropzone, 0, leftPane, 15, range);
+    expect(finishTimetablePointer(overTimeline).action).toEqual({
+      kind: 'place_or_move',
+      issueId: 10,
+      startMinutes: 600,
+      durationMinutes: 30,
+      source: 'left',
+    });
   });
 });

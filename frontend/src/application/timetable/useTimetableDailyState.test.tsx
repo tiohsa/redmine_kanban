@@ -390,4 +390,32 @@ describe('useTimetableDailyState', () => {
       '11': { unrecordedSeconds: 300, recordedSeconds: 0, extensionCount: 0 },
     });
   });
+
+  it('adds, moves, resizes, and removes individual sibling slots via multi-slot callbacks', () => {
+    const { result } = renderHook(() => useTimetableDailyState({
+      dataUrl: DATA_URL,
+      userId: 7,
+      today: TODAY,
+    }));
+
+    act(() => {
+      result.current.addSlotOnDate(TODAY, 10, 540, 30);
+      result.current.addSlotOnDate(TODAY, 10, 660, 45);
+    });
+    expect(Object.keys(result.current.state.slots)).toEqual(['10', '10#2']);
+
+    act(() => {
+      result.current.moveSlotByIdOnDate(TODAY, '10#2', '2027-01-01', 720);
+      result.current.resizeSlotByIdOnDate('2027-01-01', '10#2', 60);
+    });
+    expect(result.current.state.slotsByDate?.['2027-01-01']).toEqual({
+      '10#2': { id: '10#2', issueId: 10, startMinutes: 720, durationMinutes: 60 },
+    });
+
+    act(() => {
+      result.current.removeSlotByIdOnDate(TODAY, '10');
+    });
+    expect(result.current.state.slots).toEqual({});
+    expect(result.current.state.slotsByDate?.['2027-01-01']['10#2'].durationMinutes).toBe(60);
+  });
 });

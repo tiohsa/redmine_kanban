@@ -1164,4 +1164,423 @@ describe('TimetableExecutionView', () => {
     const headerWrap = screen.getByTestId('timetable-exec-header-wrap');
     expect(within(headerWrap).getByRole('alert').textContent).toContain('Status update failed');
   });
+
+  it('skips hidden weekdays in future day column headers starting from Friday', () => {
+    render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today="2026-05-08"
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          maxTimelineDays: 5,
+          displayTimelineDays: 5,
+          visibleWeekdays: [1, 2, 3, 4, 5],
+        }}
+        dailyState={{
+          version: 1,
+          date: '2026-05-08',
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onChangeDisplayTimelineDays={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    const headersText = screen.getByTestId('timetable-day-headers').textContent ?? '';
+    expect(headersText).toContain('05/07');
+    expect(headersText).toContain('05/08');
+    expect(headersText).toContain('05/11');
+    expect(headersText).toContain('05/12');
+    expect(headersText).toContain('05/13');
+  });
+
+  it('keeps today column visible when today weekday is hidden', () => {
+    const view = render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today="2026-05-09"
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          maxTimelineDays: 5,
+          displayTimelineDays: 1,
+          visibleWeekdays: [1, 2, 3, 4, 5],
+        }}
+        dailyState={{
+          version: 1,
+          date: '2026-05-09',
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onChangeDisplayTimelineDays={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    expect(screen.queryByTestId('timetable-day-headers')).toBeNull();
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toContain('2026-05-09');
+    view.rerender(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today="2026-05-09"
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          maxTimelineDays: 5,
+          displayTimelineDays: 5,
+          visibleWeekdays: [1, 2, 3, 4, 5],
+        }}
+        dailyState={{
+          version: 1,
+          date: '2026-05-09',
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onChangeDisplayTimelineDays={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+    const headersText = screen.getByTestId('timetable-day-headers').textContent ?? '';
+    expect(headersText).toContain('05/09');
+    expect(headersText).toContain('05/11');
+    expect(headersText).not.toContain('05/10');
+  });
+
+  it('displays the last scheduled past date and labeled rollover button across a multi-day gap', () => {
+    const onRolloverYesterdayToToday = vi.fn();
+    render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today="2026-05-11"
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          maxTimelineDays: 5,
+          displayTimelineDays: 3,
+          visibleWeekdays: [1, 2, 3, 4, 5],
+        }}
+        dailyState={{
+          version: 1,
+          date: '2026-05-11',
+          updatedAt: 100,
+          slots: {},
+          slotsByDate: {
+            '2026-05-07': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+          },
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onChangeDisplayTimelineDays={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onRolloverYesterdayToToday={onRolloverYesterdayToToday}
+      />,
+    );
+
+    expect(screen.getByTestId('timetable-day-header-2026-05-07').textContent).toBe('Last day 05/07');
+    const rolloverBtn = screen.getByTestId('timetable-rollover-yesterday-btn');
+    expect(rolloverBtn.textContent).toBe("Move 05/07's open (1) to today");
+    fireEvent.click(rolloverBtn);
+    expect(onRolloverYesterdayToToday).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the previous visible weekday when no past open slots exist', () => {
+    render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today="2026-05-11"
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          maxTimelineDays: 5,
+          displayTimelineDays: 2,
+          visibleWeekdays: [1, 2, 3, 4, 5],
+        }}
+        dailyState={{
+          version: 1,
+          date: '2026-05-11',
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onChangeDisplayTimelineDays={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onRolloverYesterdayToToday={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('timetable-day-header-2026-05-08').textContent).toBe('Last day 05/08');
+    expect(screen.queryByTestId('timetable-rollover-yesterday-btn')).toBeNull();
+  });
+
+  it('starts the next unexecuted open slot from the header button and disables when none remain', () => {
+    const onStartFocus = vi.fn();
+    const view = render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {
+            '20': { issueId: 20, startMinutes: 540, durationMinutes: 30 },
+            '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+            '40#2': { id: '40#2', issueId: 40, startMinutes: 660, durationMinutes: 30 },
+          },
+          dailyLogs: {
+            '10': { recordedSeconds: 60, unrecordedSeconds: 0, extensionCount: 0 },
+          },
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onStartFocus={onStartFocus}
+      />,
+    );
+
+    const btn = screen.getByTestId('timetable-header-exec-toggle-btn') as HTMLButtonElement;
+    expect(btn.textContent).toBe('Start next');
+    expect(btn.title).toBe('Start next (Alt+S)');
+    expect(btn.disabled).toBe(false);
+    fireEvent.click(btn);
+    expect(onStartFocus).toHaveBeenCalledWith(40, '40#2');
+
+    view.rerender(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onStartFocus={onStartFocus}
+      />,
+    );
+    expect((screen.getByTestId('timetable-header-exec-toggle-btn') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('switches header button to Stop current when a timer is running and invokes onStopTimer', () => {
+    const onStopTimer = vi.fn();
+    render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          dailyLogs: {},
+          timer: { mode: 'light_interruption', issueId: 10, returnIssueId: null, startedAt: 1000 },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+        onStartFocus={() => {}}
+        onStopTimer={onStopTimer}
+      />,
+    );
+
+    const btn = screen.getByTestId('timetable-header-exec-toggle-btn') as HTMLButtonElement;
+    expect(btn.textContent).toBe('Stop current');
+    expect(btn.title).toBe('Stop current (Alt+S)');
+    fireEvent.click(btn);
+    expect(onStopTimer).toHaveBeenCalledTimes(1);
+  });
+
+  it('triggers start/stop on Alt+S and ignores input focus, rollover modal, popover, and dialogs', () => {
+    const onStartFocus = vi.fn();
+    const onStopTimer = vi.fn();
+    const view = render(
+      <div>
+        <input aria-label="test input" />
+        <TimetableExecutionView
+          data={SAMPLE_BOARD}
+          today={TODAY}
+          settings={{
+            version: 1,
+            updatedAt: 100,
+            intakeIssueId: null,
+            defaultActivityId: null,
+            startStatusId: null,
+            completeStatusId: null,
+            targetStatusIds: [2],
+          }}
+          dailyState={{
+            version: 1,
+            date: TODAY,
+            updatedAt: 100,
+            slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          }}
+          onBack={() => {}}
+          onOpenSettings={() => {}}
+          onPlaceOrMoveSlot={() => {}}
+          onResizeSlot={() => {}}
+          onRemoveSlot={() => {}}
+          onClearUnclosed={() => {}}
+          onStartFocus={onStartFocus}
+          onStopTimer={onStopTimer}
+        />
+      </div>,
+    );
+
+    fireEvent.keyDown(screen.getByLabelText('test input'), { key: 's', altKey: true });
+    expect(onStartFocus).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 's', altKey: true });
+    expect(onStartFocus).toHaveBeenCalledWith(10);
+
+    view.rerender(
+      <div>
+        <input aria-label="test input" />
+        <TimetableExecutionView
+          data={SAMPLE_BOARD}
+          today={TODAY}
+          settings={{
+            version: 1,
+            updatedAt: 100,
+            intakeIssueId: null,
+            defaultActivityId: null,
+            startStatusId: null,
+            completeStatusId: null,
+            targetStatusIds: [2],
+          }}
+          dailyState={{
+            version: 1,
+            date: TODAY,
+            updatedAt: 100,
+            slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+            dailyLogs: {},
+            timer: { mode: 'focus', issueId: 10, returnIssueId: null, startedAt: 1000 },
+          }}
+          onBack={() => {}}
+          onOpenSettings={() => {}}
+          onPlaceOrMoveSlot={() => {}}
+          onResizeSlot={() => {}}
+          onRemoveSlot={() => {}}
+          onClearUnclosed={() => {}}
+          onStartFocus={onStartFocus}
+          onStopTimer={onStopTimer}
+        />
+      </div>,
+    );
+    fireEvent.keyDown(window, { key: 's', altKey: true });
+    expect(onStopTimer).toHaveBeenCalledTimes(1);
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(dialog);
+    try {
+      fireEvent.keyDown(window, { key: 's', altKey: true });
+      expect(onStopTimer).toHaveBeenCalledTimes(1);
+    } finally {
+      dialog.remove();
+    }
+  });
 });

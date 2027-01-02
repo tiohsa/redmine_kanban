@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyTimetableDailyState } from './defaults';
-import { placeOrMoveSlot } from './domain';
+import { addSlotOnDate, getSlotsForDate, placeOrMoveSlot } from './domain';
 import {
   buildHeavyInterruptDefaultSubject,
   canStartFocusTimer,
   completeLightInterruption,
   discardIssueTimeLog,
   extendActiveSlot,
+  findNextUnexecutedSlot,
   formatElapsedClock,
   getElapsedSeconds,
   getUnrecordedIssueIds,
@@ -168,5 +169,63 @@ describe('timetable log recording, extension, and overdue checks', () => {
     const placed = placeOrMoveSlot(empty, 10, 600, 30, 100);
     expect(canStartFocusTimer(placed, 10)).toBe(true);
     expect(canStartFocusTimer(placed, 20)).toBe(false);
+  });
+
+  it('tracks focus timer, overdue check, and slot extension against a specific slotId', () => {
+    let state = createEmptyTimetableDailyState('2026-05-01', 0);
+    state = addSlotOnDate(state, '2026-05-01', 10, 600, 15, 100);
+    state = addSlotOnDate(state, '2026-05-01', 10, 720, 45, 110);
+    state = addSlotOnDate(state, '2026-05-02', 10, 600, 30, 120);
+
+    expect(canStartFocusTimer(state, 10, '10#2')).toBe(true);
+    expect(canStartFocusTimer(state, 10, '10#9')).toBe(false);
+
+    const started = startFocusTimer(state, 10, 1_000, '10#2');
+    expect(started.timer.slotId).toBe('10#2');
+    expect(isActiveSlotOverdue(started, 1_000 + 20 * 60 * 1000)).toBe(false);
+
+    const extended = extendActiveSlot(started, 10, 2_000);
+    expect(extended.slots['10'].durationMinutes).toBe(15);
+    expect(extended.slots['10#2'].durationMinutes).toBe(60);
+    expect(getSlotsForDate(extended, '2026-05-01')['10#2'].durationMinutes).toBe(60);
+  });
+});
+
+describe('findNextUnexecutedSlot', () => {
+  it('picks the earliest open unexecuted today slot ordered by startMinutes, issueId, and slotKey', () => {
+    let state = createEmptyTimetableDailyState('2026-05-01', 0);
+    state = addSlotOnDate(state, '2026-05-01', 20, 660, 30, 10);
+    state = addSlotOnDate(state, '2026-05-01', 15, 600, 30, 20);
+    state = addSlotOnDate(state, '2026-05-01', 10, 600, 30, 30);
+
+    expect(findNextUnexecutedSlot(state)).toEqual({
+      slotKey: '10',
+      slot: { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+    });
+  });
+
+  it('skips closed issues, recorded/unrecorded issues, and other dates', () => {
+    const state = {
+      ...createEmptyTimetableDailyState('2026-05-01', 0),
+      slots: {
+        '10': { issueId: 10, startMinutes: 540, durationMinutes: 30 },
+        '20': { issueId: 20, startMinutes: 600, durationMinutes: 30 },
+        '30': { issueId: 30, startMinutes: 660, durationMinutes: 30 },
+        '40#2': { id: '40#2', issueId: 40, startMinutes: 720, durationMinutes: 30 },
+      },
+      slotsByDate: {
+        '2026-05-02': { '50': { issueId: 50, startMinutes: 540, durationMinutes: 30 } },
+      },
+      dailyLogs: {
+        '20': { recordedSeconds: 300, unrecordedSeconds: 0, extensionCount: 0 },
+        '30': { recordedSeconds: 0, unrecordedSeconds: 60, extensionCount: 0 },
+      },
+    };
+
+    expect(findNextUnexecutedSlot(state, new Set([10]))).toEqual({
+      slotKey: '40#2',
+      slot: { id: '40#2', issueId: 40, startMinutes: 720, durationMinutes: 30 },
+    });
+    expect(findNextUnexecutedSlot(state, new Set([10, 40]))).toBeNull();
   });
 });

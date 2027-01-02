@@ -86,6 +86,30 @@ describe('timetable rollover helpers', () => {
     });
   });
 
+  it('retains only the latest past date with open slots across a weekend gap', () => {
+    const previous = {
+      ...createEmptyTimetableDailyState('2026-05-08', 100),
+      slots: {
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+        '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 },
+      },
+      slotsByDate: {
+        '2026-05-06': { '9': { issueId: 9, startMinutes: 540, durationMinutes: 30 } },
+        '2026-05-08': {
+          '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+          '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 },
+        },
+        '2026-05-11': { '12': { issueId: 12, startMinutes: 540, durationMinutes: 45 } },
+      },
+    };
+
+    const next = resetStateForToday('2026-05-11', 9_000, previous, new Set([11]));
+    expect(next.slotsByDate).toEqual({
+      '2026-05-08': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      '2026-05-11': { '12': { issueId: 12, startMinutes: 540, durationMinutes: 45 } },
+    });
+  });
+
   it('detects duplicate submissions on date mismatch or cleared log when timer is not active on issue', () => {
     const withUnrecorded = {
       ...createEmptyTimetableDailyState('2026-05-01', 100),
@@ -172,6 +196,21 @@ describe('timetable rollover helpers', () => {
         dailyLogs: { '11': { unrecordedSeconds: 300, recordedSeconds: 0, extensionCount: 0 } },
       };
       expect(pruneClosedYesterdaySlots(pendingRollover, '2026-05-01', new Set([11]), 500)).toBe(pendingRollover);
+    });
+
+    it('prunes closed slots from non-yesterday past dates and drops emptied past buckets', () => {
+      const state = {
+        ...createEmptyTimetableDailyState('2026-05-11', 100),
+        slots: { '12': { issueId: 12, startMinutes: 540, durationMinutes: 45 } },
+        slotsByDate: {
+          '2026-05-08': { '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 } },
+          '2026-05-11': { '12': { issueId: 12, startMinutes: 540, durationMinutes: 45 } },
+        },
+      };
+
+      const next = pruneClosedYesterdaySlots(state, '2026-05-11', new Set([11]), 500);
+      expect(next.slots).toEqual({ '12': { issueId: 12, startMinutes: 540, durationMinutes: 45 } });
+      expect(next.slotsByDate).toBeUndefined();
     });
   });
 });

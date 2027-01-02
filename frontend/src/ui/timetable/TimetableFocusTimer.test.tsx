@@ -215,7 +215,7 @@ describe('TimetableFocusTimer integration', () => {
     mockedPostJson.mockResolvedValue({ ok: true, time_entry: { id: 1 } });
   });
 
-  function seedSlots(slots: Record<string, { issueId: number; startMinutes: number; durationMinutes: number }>) {
+  function seedSlots(slots: Record<string, { id?: string; issueId: number; startMinutes: number; durationMinutes: number }>) {
     localStorage.setItem(DAILY_KEY, JSON.stringify({
       version: 1,
       date: TODAY,
@@ -573,5 +573,35 @@ describe('TimetableFocusTimer integration', () => {
         });
       }
     }
+  });
+
+  it('starts focus on a specific sibling slotId and extends only that slot', async () => {
+    seedSlots({
+      '10': { issueId: 10, startMinutes: 540, durationMinutes: 15 },
+      '10#2': { id: '10#2', issueId: 10, startMinutes: 660, durationMinutes: 45 },
+    });
+    render(<Harness />);
+
+    const second = screen.getByTestId('timetable-slot-10#2');
+    fireEvent.click(within(second).getByRole('button', { name: /集中タイマー開始/ }));
+
+    const afterStart = JSON.parse(localStorage.getItem(DAILY_KEY)!);
+    expect(afterStart.timer.slotId).toBe('10#2');
+
+    // After 20m, sibling #10 (15m) would be overdue, but active #10#2 (45m) is not.
+    await act(async () => {
+      vi.advanceTimersByTime(20 * 60 * 1000);
+    });
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-overdue')).toBe('false');
+
+    await act(async () => {
+      vi.advanceTimersByTime(25 * 60 * 1000);
+    });
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-overdue')).toBe('true');
+
+    fireEvent.click(within(screen.getByTestId('timetable-timer-bar')).getByRole('button', { name: '+15分延長' }));
+    const afterExtend = JSON.parse(localStorage.getItem(DAILY_KEY)!);
+    expect(afterExtend.slots['10'].durationMinutes).toBe(15);
+    expect(afterExtend.slots['10#2'].durationMinutes).toBe(60);
   });
 });

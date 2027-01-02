@@ -62,7 +62,8 @@ export function computeTimelineSlotLayout(
   const sorted = Object.values(slots).sort((a, b) => {
     if (a.startMinutes !== b.startMinutes) return a.startMinutes - b.startMinutes;
     if (a.durationMinutes !== b.durationMinutes) return b.durationMinutes - a.durationMinutes;
-    return a.issueId - b.issueId;
+    if (a.issueId !== b.issueId) return a.issueId - b.issueId;
+    return (a.id ?? String(a.issueId)).localeCompare(b.id ?? String(b.issueId));
   });
 
   if (sorted.length === 0) return [];

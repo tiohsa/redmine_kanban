@@ -20,6 +20,7 @@ export type TimetablePointerState =
     phase: 'pressed' | 'dragging';
     source: TimetableDragSource;
     sourceDate?: string;
+    slotId?: string;
     issueId: number;
     pointerId: number;
     start: { x: number; y: number };
@@ -33,6 +34,7 @@ export type TimetablePointerState =
   | {
     phase: 'resizing';
     issueId: number;
+    slotId?: string;
     date?: string;
     pointerId: number;
     startY: number;
@@ -53,9 +55,18 @@ export type TimetablePointerAction =
   | { kind: 'none' }
   | { kind: 'cancel' }
   | { kind: 'click'; issueId: number; source: TimetableDragSource }
-  | { kind: 'place_or_move'; issueId: number; startMinutes: number; durationMinutes: number; date?: string }
-  | { kind: 'remove_slot'; issueId: number; date?: string }
-  | { kind: 'resize'; issueId: number; durationMinutes: number; date?: string }
+  | {
+    kind: 'place_or_move';
+    issueId: number;
+    startMinutes: number;
+    durationMinutes: number;
+    date?: string;
+    source?: TimetableDragSource;
+    sourceDate?: string;
+    slotId?: string;
+  }
+  | { kind: 'remove_slot'; issueId: number; slotId?: string; date?: string }
+  | { kind: 'resize'; issueId: number; slotId?: string; durationMinutes: number; date?: string }
   | { kind: 'resize_pane'; width: number };
 
 export function createTimetablePointerState(): TimetablePointerState {
@@ -64,6 +75,7 @@ export function createTimetablePointerState(): TimetablePointerState {
 
 export function startTimetableCardPress(params: {
   issueId: number;
+  slotId?: string;
   source: TimetableDragSource;
   sourceDate?: string;
   pointerId: number;
@@ -75,6 +87,7 @@ export function startTimetableCardPress(params: {
     phase: 'pressed',
     source: params.source,
     ...(params.sourceDate ? { sourceDate: params.sourceDate } : {}),
+    ...(params.slotId ? { slotId: params.slotId } : {}),
     issueId: params.issueId,
     pointerId: params.pointerId,
     start: { x: params.point.x, y: params.point.y },
@@ -89,6 +102,7 @@ export function startTimetableCardPress(params: {
 
 export function startTimetableResize(params: {
   issueId: number;
+  slotId?: string;
   date?: string;
   pointerId: number;
   startY: number;
@@ -98,6 +112,7 @@ export function startTimetableResize(params: {
   return {
     phase: 'resizing',
     issueId: params.issueId,
+    ...(params.slotId ? { slotId: params.slotId } : {}),
     ...(params.date ? { date: params.date } : {}),
     pointerId: params.pointerId,
     startY: params.startY,
@@ -292,6 +307,7 @@ export function finishTimetablePointer(state: TimetablePointerState): {
         kind: 'resize',
         issueId: state.issueId,
         durationMinutes: state.previewDurationMinutes,
+        ...(state.slotId ? { slotId: state.slotId } : {}),
         ...(state.date ? { date: state.date } : {}),
       },
     };
@@ -312,6 +328,7 @@ export function finishTimetablePointer(state: TimetablePointerState): {
       action: {
         kind: 'remove_slot',
         issueId: state.issueId,
+        ...(state.slotId ? { slotId: state.slotId } : {}),
         ...(state.sourceDate ? { date: state.sourceDate } : {}),
       },
     };
@@ -326,6 +343,9 @@ export function finishTimetablePointer(state: TimetablePointerState): {
       issueId: state.issueId,
       startMinutes: state.previewStartMinutes,
       durationMinutes: state.durationMinutes,
+      source: state.source,
+      ...(state.sourceDate ? { sourceDate: state.sourceDate } : {}),
+      ...(state.slotId ? { slotId: state.slotId } : {}),
       ...(state.previewDate ? { date: state.previewDate } : {}),
     },
   };

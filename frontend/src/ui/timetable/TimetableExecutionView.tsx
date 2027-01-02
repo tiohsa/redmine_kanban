@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useTimetableExecShortcut } from '../../application/timetable/useTimetableExecShortcut';
 import type { RecordingPopoverState } from '../../application/timetable/useTimetableFocusTimer';
 import type { BoardData, BoardIssueEntity, Issue } from '../../model/board/types';
 import {
@@ -12,14 +13,20 @@ import {
   resolveDefaultSlotDurationMinutes,
   resolveDisplayTimelineDays,
   resolveEffectiveFixedBands,
+  resolveLastScheduledPastDate,
   resolveMaxTimelineDays,
   resolveOrderedTargetStatusIds,
   resolveSnapMinutes,
   resolveTimelineRange,
+  shiftIsoDate,
 } from '../../model/timetable/domain';
 import { DEFAULT_DISPLAY_TIMELINE_DAYS } from '../../model/timetable/defaults';
 import { sortIssues, type SortConfig } from '../../model/view/sort';
-import { buildHeavyInterruptDefaultSubject, formatElapsedClock } from '../../model/timetable/timer';
+import {
+  buildHeavyInterruptDefaultSubject,
+  findNextUnexecutedSlot,
+  formatElapsedClock,
+} from '../../model/timetable/timer';
 import type { RolloverSummary } from '../../model/timetable/rollover';
 import type {
   HeavyInterruptTemplate,
@@ -67,10 +74,14 @@ type Props = {
   onChangeDisplayTimelineDays?: (days: TimetableMaxDays) => void;
   onPlaceOrMoveSlot: (issueId: number, startMinutes: number, durationMinutes?: number) => void;
   onPlaceOrMoveSlotOnDate?: (date: string, issueId: number, startMinutes: number, durationMinutes?: number) => void;
+  onAddSlotOnDate?: (date: string, issueId: number, startMinutes: number, durationMinutes?: number) => void;
+  onMoveSlotByIdOnDate?: (sourceDate: string, slotId: string, targetDate: string, startMinutes: number) => void;
   onResizeSlot: (issueId: number, nextDurationMinutes: number) => void;
   onResizeSlotOnDate?: (date: string, issueId: number, nextDurationMinutes: number) => void;
+  onResizeSlotByIdOnDate?: (date: string, slotId: string, nextDurationMinutes: number) => void;
   onRemoveSlot: (issueId: number) => void;
   onRemoveSlotOnDate?: (date: string, issueId: number) => void;
+  onRemoveSlotByIdOnDate?: (date: string, slotId: string) => void;
   onClearUnclosed: (closedIssueIds: ReadonlySet<number>) => void;
   onRolloverYesterdayToToday?: (closedIssueIds: ReadonlySet<number>) => void;
   onChangeLeftPaneWidth?: (width: number | undefined) => void;
@@ -83,7 +94,7 @@ type Props = {
   onProgressClick?: (issueId: number, currentDoneRatio: number, x: number, y: number, source?: HTMLElement) => void;
   onSubtaskToggle?: (subtaskId: number, currentClosed: boolean) => void;
   onClearFeedback?: () => void;
-  onStartFocus?: (issueId: number) => void;
+  onStartFocus?: (issueId: number, slotId?: string) => void;
   onStopTimer?: () => void;
   onStartLightInterrupt?: () => void;
   onExtendActive?: () => void;
@@ -134,10 +145,14 @@ export function TimetableExecutionView({
   onChangeDisplayTimelineDays,
   onPlaceOrMoveSlot,
   onPlaceOrMoveSlotOnDate,
+  onAddSlotOnDate,
+  onMoveSlotByIdOnDate,
   onResizeSlot,
   onResizeSlotOnDate,
+  onResizeSlotByIdOnDate,
   onRemoveSlot,
   onRemoveSlotOnDate,
+  onRemoveSlotByIdOnDate,
   onClearUnclosed,
   onRolloverYesterdayToToday,
   onChangeLeftPaneWidth,
@@ -183,10 +198,6 @@ export function TimetableExecutionView({
     () => Array.from({ length: maxTimelineDays }, (_, index) => (index + 1) as TimetableMaxDays),
     [maxTimelineDays],
   );
-  const dayColumns = useMemo(
-    () => buildTimelineDayColumns(today, effectiveDisplayDays, maxTimelineDays),
-    [effectiveDisplayDays, maxTimelineDays, today],
-  );
   const scheduledIssueIds = useMemo(() => getAllScheduledIssueIds(dailyState), [dailyState]);
 
   const entityById = useMemo(() => {
@@ -215,6 +226,14 @@ export function TimetableExecutionView({
     }
     return set;
   }, [columnById, data.entities]);
+  const lastScheduledPastDate = useMemo(
+    () => resolveLastScheduledPastDate(dailyState, today, closedIssueIds),
+    [closedIssueIds, dailyState, today],
+  );
+  const dayColumns = useMemo(
+    () => buildTimelineDayColumns(today, effectiveDisplayDays, maxTimelineDays, settings.visibleWeekdays, lastScheduledPastDate),
+    [effectiveDisplayDays, lastScheduledPastDate, maxTimelineDays, settings.visibleWeekdays, today],
+  );
   const yesterdayOpenCount = useMemo(
     () => getYesterdayOpenSlots(dailyState, today, closedIssueIds).length,
     [closedIssueIds, dailyState, today],
@@ -352,6 +371,34 @@ export function TimetableExecutionView({
   const isInterruptionRunning = activeTimer.mode === 'light_interruption' && activeTimer.issueId !== null;
   const isHeavyRunning = activeTimer.mode === 'heavy_interruption' && activeTimer.issueId !== null;
   const isTimerRunning = isFocusRunning || isInterruptionRunning || isHeavyRunning;
+  const nextUnexecutedSlot = useMemo(
+    () => findNextUnexecutedSlot(dailyState, closedIssueIds),
+    [closedIssueIds, dailyState],
+  );
+  const execToggleLabel = isTimerRunning
+    ? (labels.timetable_exec_stop_current ?? 'Stop current')
+    : (labels.timetable_exec_start_next ?? 'Start next');
+  const handleHeaderExecToggle = useCallback(() => {
+    if (isTimerRunning) {
+      onStopTimer();
+      return;
+    }
+    if (!nextUnexecutedSlot || !onStartFocus) return;
+    const { slotKey, slot } = nextUnexecutedSlot;
+    if (slotKey !== String(slot.issueId)) {
+      onStartFocus(slot.issueId, slotKey);
+    } else {
+      onStartFocus(slot.issueId);
+    }
+  }, [isTimerRunning, nextUnexecutedSlot, onStartFocus, onStopTimer]);
+
+  useTimetableExecShortcut({
+    enabled: Boolean(onStartFocus),
+    blocked: rolloverVisible || recordingPopover !== null || activeHeavyTemplate !== null,
+    canTrigger: isTimerRunning || nextUnexecutedSlot !== null,
+    onTrigger: handleHeaderExecToggle,
+  });
+
   const templates = heavyInterruptTemplates ?? settings.heavyInterruptTemplates ?? [];
   const bulkRecordLabel = (labels.timetable_timer_bulk_record ?? 'Record all (%{count})').replace(
     '%{count}',
@@ -442,8 +489,18 @@ export function TimetableExecutionView({
                 data-testid="timetable-rollover-yesterday-btn"
                 onClick={() => onRolloverYesterdayToToday(closedIssueIds)}
               >
-                {(labels.timetable_rollover_move_to_today ?? "Move yesterday's open (%{count}) to today")
-                  .replace('%{count}', String(yesterdayOpenCount))}
+                {(() => {
+                  const isLiteralYesterday = !lastScheduledPastDate || lastScheduledPastDate === shiftIsoDate(today, -1);
+                  if (isLiteralYesterday) {
+                    return (labels.timetable_rollover_move_to_today ?? "Move yesterday's open (%{count}) to today")
+                      .replace('%{count}', String(yesterdayOpenCount));
+                  }
+                  const parts = lastScheduledPastDate.split('-');
+                  const mmdd = parts.length === 3 ? `${parts[1]}/${parts[2]}` : lastScheduledPastDate;
+                  return (labels.timetable_rollover_move_last_day_to_today ?? "Move %{date}'s open (%{count}) to today")
+                    .replace('%{date}', mmdd)
+                    .replace('%{count}', String(yesterdayOpenCount));
+                })()}
               </button>
             ) : null}
             {retryQueueCount > 0 && onOpenRetryQueue ? (
@@ -456,14 +513,26 @@ export function TimetableExecutionView({
               </button>
             ) : null}
             {onStartFocus ? (
-              <button
-                type="button"
-                className="rk-timetable-control-btn"
-                disabled={unrecordedIssueIds.length === 0}
-                onClick={onOpenBulkRecordingPopover}
-              >
-                {bulkRecordLabel}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={`rk-timetable-control-btn${isTimerRunning ? ' is-active' : ''}`}
+                  data-testid="timetable-header-exec-toggle-btn"
+                  disabled={!isTimerRunning && nextUnexecutedSlot === null}
+                  title={`${execToggleLabel} (Alt+S)`}
+                  onClick={handleHeaderExecToggle}
+                >
+                  {execToggleLabel}
+                </button>
+                <button
+                  type="button"
+                  className="rk-timetable-control-btn"
+                  disabled={unrecordedIssueIds.length === 0}
+                  onClick={onOpenBulkRecordingPopover}
+                >
+                  {bulkRecordLabel}
+                </button>
+              </>
             ) : null}
             <button
               type="button"
@@ -696,10 +765,14 @@ export function TimetableExecutionView({
         onToggleSubtasks={toggleSubtasks}
         onPlaceOrMoveSlot={onPlaceOrMoveSlot}
         onPlaceOrMoveSlotOnDate={onPlaceOrMoveSlotOnDate}
+        onAddSlotOnDate={onAddSlotOnDate}
+        onMoveSlotByIdOnDate={onMoveSlotByIdOnDate}
         onResizeSlot={onResizeSlot}
         onResizeSlotOnDate={onResizeSlotOnDate}
+        onResizeSlotByIdOnDate={onResizeSlotByIdOnDate}
         onRemoveSlot={onRemoveSlot}
         onRemoveSlotOnDate={onRemoveSlotOnDate}
+        onRemoveSlotByIdOnDate={onRemoveSlotByIdOnDate}
         onStartFocus={onStartFocus}
         onPreviewLeftPaneWidth={setPreviewLeftPaneWidth}
         onChangeLeftPaneWidth={onChangeLeftPaneWidth}

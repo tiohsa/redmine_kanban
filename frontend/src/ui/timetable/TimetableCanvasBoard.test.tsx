@@ -1478,6 +1478,36 @@ describe('TimetableCanvasBoard', () => {
       }
     });
 
+    it('labels a non-yesterday past column as Last day while keeping yesterday protection', () => {
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          dayColumns: [
+            { date: '2026-05-08', offsetDays: -3, role: 'yesterday' as const },
+            { date: '2026-05-11', offsetDays: 0, role: 'today' as const },
+          ],
+          dailyState: {
+            version: 1,
+            date: '2026-05-11',
+            updatedAt: 1,
+            slots: {},
+            slotsByDate: {
+              '2026-05-08': { '20': { issueId: 20, startMinutes: 600, durationMinutes: 30 } },
+            },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+        });
+        raf.flush();
+
+        expect(screen.getByTestId('timetable-day-header-2026-05-08').textContent).toBe('Last day 05/08');
+        expect(screen.getByTestId('timetable-day-header-2026-05-11').textContent).toBe('Today 05/11');
+        expect(screen.getByTestId('timetable-slot-20').getAttribute('data-protected')).toBe('true');
+      } finally {
+        raf.restore();
+      }
+    });
+
     it('draws a fixed band across the full multi-day dropzone width', () => {
       const raf = installRafQueue();
       try {
@@ -1800,6 +1830,82 @@ describe('TimetableCanvasBoard', () => {
         expect(badge?.text).toBe('09:45 – 10:15 (30 minutes duration label)');
         // Clamped badgeX = 4 (INDICATOR_EDGE_MARGIN), fillText offset = badgeX + 12 + 16 + 8 = 40.
         expect(badge?.x).toBe(40);
+      } finally {
+        raf.restore();
+      }
+    });
+  });
+
+  describe('multi-slot per issue UI and DnD', () => {
+    it('renders sibling slots with distinct slotIds and dispatches move, resize, remove, and play by slotId', () => {
+      const onMoveSlotByIdOnDate = vi.fn();
+      const onResizeSlotByIdOnDate = vi.fn();
+      const onRemoveSlotByIdOnDate = vi.fn();
+      const onStartFocus = vi.fn();
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          dayColumns: [{ date: '2026-05-10', offsetDays: 0, role: 'today' }],
+          dailyState: {
+            version: 1,
+            date: '2026-05-10',
+            updatedAt: 1,
+            slots: {
+              '10': { issueId: 10, startMinutes: 540, durationMinutes: 30 },
+              '10#2': { id: '10#2', issueId: 10, startMinutes: 660, durationMinutes: 30 },
+            },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+          onMoveSlotByIdOnDate,
+          onResizeSlotByIdOnDate,
+          onRemoveSlotByIdOnDate,
+          onStartFocus,
+        });
+        raf.flush();
+
+        const first = screen.getByTestId('timetable-slot-10');
+        const second = screen.getByTestId('timetable-slot-10#2');
+        expect(first.getAttribute('data-slot-id')).toBe('10');
+        expect(second.getAttribute('data-slot-id')).toBe('10#2');
+
+        fireEvent.click(within(second).getByRole('button', { name: /Start timer/ }));
+        expect(onStartFocus).toHaveBeenCalledWith(10, '10#2');
+
+        fireEvent.keyDown(screen.getByTestId('timetable-resize-10#2'), { key: 'ArrowDown' });
+        expect(onResizeSlotByIdOnDate).toHaveBeenCalledWith('2026-05-10', '10#2', 45);
+
+        fireEvent.click(within(second).getByRole('button', { name: /Remove slot/ }));
+        expect(onRemoveSlotByIdOnDate).toHaveBeenCalledWith('2026-05-10', '10#2');
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('dispatches onAddSlotOnDate when dropping an already-placed left-pane card onto the timeline', () => {
+      const onAddSlotOnDate = vi.fn();
+      const onPlaceOrMoveSlot = vi.fn();
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          snapMinutes: 15,
+          defaultSlotDurationMinutes: 30,
+          dayColumns: [{ date: '2026-05-10', offsetDays: 0, role: 'today' }],
+          dailyState: makeDailyState({
+            '10': { issueId: 10, startMinutes: 540, durationMinutes: 60 },
+          }),
+          onAddSlotOnDate,
+          onPlaceOrMoveSlot,
+        });
+        const canvas = screen.getByTestId('timetable-canvas');
+
+        fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 220 });
+        fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: 220 });
+
+        expect(onAddSlotOnDate).toHaveBeenCalledTimes(1);
+        expect(onAddSlotOnDate).toHaveBeenCalledWith('2026-05-10', 10, expect.any(Number), 30);
+        expect(onPlaceOrMoveSlot).not.toHaveBeenCalled();
       } finally {
         raf.restore();
       }

@@ -15,6 +15,7 @@ import {
   TIMELINE_MAX_DAYS_OPTIONS,
   FIXED_BAND_STEP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
+  TIMELINE_WEEKDAY_DISPLAY_ORDER,
   resolveDefaultFixedBands,
 } from '../../model/timetable/defaults';
 import {
@@ -27,7 +28,9 @@ import {
   resolveMaxTimelineDays,
   resolveSnapMinutes,
   resolveTimelineRange,
+  resolveVisibleWeekdays,
   toggleTargetStatusId,
+  toggleVisibleWeekday,
   validateFixedBands,
 } from '../../model/timetable/domain';
 import { formatMinutesAsTime } from '../../model/timetable/layout';
@@ -41,6 +44,7 @@ import type {
   TimetableSettings,
   TimetableSnapMinutes,
   TimetableStatusOption,
+  TimetableWeekday,
 } from '../../model/timetable/types';
 
 export type TimetableTemplateMasterOptions = {
@@ -154,6 +158,16 @@ function toPersistedTemplates(items: EditableTemplate[]): HeavyInterruptTemplate
   });
 }
 
+const WEEKDAY_LABEL_KEYS: Readonly<Record<TimetableWeekday, { key: string; fallback: string }>> = {
+  0: { key: 'timetable_weekday_sun', fallback: 'Sun' },
+  1: { key: 'timetable_weekday_mon', fallback: 'Mon' },
+  2: { key: 'timetable_weekday_tue', fallback: 'Tue' },
+  3: { key: 'timetable_weekday_wed', fallback: 'Wed' },
+  4: { key: 'timetable_weekday_thu', fallback: 'Thu' },
+  5: { key: 'timetable_weekday_fri', fallback: 'Fri' },
+  6: { key: 'timetable_weekday_sat', fallback: 'Sat' },
+};
+
 function TimetableSettingsForm({
   labels,
   settings,
@@ -198,6 +212,9 @@ function TimetableSettingsForm({
   const [timelineEnd, setTimelineEnd] = useState(initialRange.endMinutes);
   const [maxTimelineDays, setMaxTimelineDays] = useState<TimetableMaxDays>(
     () => resolveMaxTimelineDays(settings.maxTimelineDays),
+  );
+  const [visibleWeekdays, setVisibleWeekdays] = useState<TimetableWeekday[]>(
+    () => resolveVisibleWeekdays(settings.visibleWeekdays),
   );
   const [timelineError, setTimelineError] = useState<string | null>(null);
   const selectedRange = parseTimelineRange(timelineStart, timelineEnd) ?? DEFAULT_TIMELINE_RANGE;
@@ -254,6 +271,9 @@ function TimetableSettingsForm({
   const maxTimelineDaysLabel = labels.timetable_settings_max_timeline_days ?? 'Max timeline days';
   const maxTimelineDaysHint = labels.timetable_settings_max_timeline_days_hint
     ?? 'Maximum number of days selectable on the execution timeline (1–5 days).';
+  const visibleWeekdaysLabel = labels.timetable_settings_visible_weekdays ?? 'Timeline weekdays';
+  const visibleWeekdaysHint = labels.timetable_settings_visible_weekdays_hint
+    ?? 'Select weekdays shown in future timeline columns (at least 1).';
   const daysUnitTemplate = labels.timetable_settings_days_unit ?? '%{days}d';
   const snapMinutesLabel = labels.timetable_settings_snap_minutes ?? 'Snap step';
   const snapMinutesHint = labels.timetable_settings_snap_minutes_hint ?? 'Increment used when placing, moving, or resizing slots on the timeline.';
@@ -449,6 +469,7 @@ function TimetableSettingsForm({
         ? { timelineStartMinutes: timelineRangeChoice.startMinutes, timelineEndMinutes: timelineRangeChoice.endMinutes }
         : {}),
       maxTimelineDays,
+      visibleWeekdays,
       ...(parsedLeftPaneWidth !== undefined ? { leftPaneWidth: parsedLeftPaneWidth } : {}),
       heavyInterruptTemplates: toPersistedTemplates(templates),
       ...(nextFixedBands !== undefined ? { fixedBands: nextFixedBands } : {}),
@@ -743,6 +764,31 @@ function TimetableSettingsForm({
                     ))}
                   </select>
                   <span className="rk-timetable-settings-hint">{maxTimelineDaysHint}</span>
+                </div>
+
+                <span className="rk-timetable-settings-label" id={`${titleId}-visible-weekdays`}>
+                  {visibleWeekdaysLabel}
+                </span>
+                <div className="rk-timetable-settings-control">
+                  <div className="rk-timetable-chip-group" role="group" aria-labelledby={`${titleId}-visible-weekdays`}>
+                    {TIMELINE_WEEKDAY_DISPLAY_ORDER.map((day) => {
+                      const selected = visibleWeekdays.includes(day);
+                      const meta = WEEKDAY_LABEL_KEYS[day];
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          className={`rk-timetable-chip${selected ? ' is-selected' : ''}`}
+                          aria-pressed={selected}
+                          data-testid={`timetable-weekday-chip-${day}`}
+                          onClick={() => setVisibleWeekdays((current) => toggleVisibleWeekday(current, day))}
+                        >
+                          <span>{labels[meta.key] ?? meta.fallback}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="rk-timetable-settings-hint">{visibleWeekdaysHint}</span>
                 </div>
 
                 <label className="rk-timetable-settings-label" htmlFor={snapMinutesId}>{snapMinutesLabel}</label>

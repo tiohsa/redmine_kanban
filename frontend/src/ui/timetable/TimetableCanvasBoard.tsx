@@ -13,6 +13,7 @@ import {
   filterBandsWithinRange,
   filterSlotsWithinRange,
   getAllScheduledIssueIds,
+  getSlotKey,
   getSlotsForDate,
   resolveDefaultSlotDurationMinutes,
   resolveSnapMinutes,
@@ -133,7 +134,10 @@ function formatDayColumnLabel(column: TimelineDayColumn, labels: Record<string, 
   const parts = column.date.split('-');
   const mmdd = parts.length === 3 ? `${parts[1]}/${parts[2]}` : column.date;
   if (column.role === 'yesterday') {
-    return `${labels.timetable_day_yesterday ?? 'Yesterday'} ${mmdd}`;
+    const label = column.offsetDays === -1
+      ? (labels.timetable_day_yesterday ?? 'Yesterday')
+      : (labels.timetable_day_last_scheduled ?? 'Last day');
+    return `${label} ${mmdd}`;
   }
   if (column.role === 'today') {
     return `${labels.timetable_day_today ?? 'Today'} ${mmdd}`;
@@ -171,11 +175,15 @@ type Props = {
   onToggleSubtasks: (issueId: number) => void;
   onPlaceOrMoveSlot: (issueId: number, startMinutes: number, durationMinutes?: number) => void;
   onPlaceOrMoveSlotOnDate?: (date: string, issueId: number, startMinutes: number, durationMinutes?: number) => void;
+  onAddSlotOnDate?: (date: string, issueId: number, startMinutes: number, durationMinutes?: number) => void;
+  onMoveSlotByIdOnDate?: (sourceDate: string, slotId: string, targetDate: string, startMinutes: number) => void;
   onResizeSlot: (issueId: number, nextDurationMinutes: number) => void;
   onResizeSlotOnDate?: (date: string, issueId: number, nextDurationMinutes: number) => void;
+  onResizeSlotByIdOnDate?: (date: string, slotId: string, nextDurationMinutes: number) => void;
   onRemoveSlot: (issueId: number) => void;
   onRemoveSlotOnDate?: (date: string, issueId: number) => void;
-  onStartFocus?: (issueId: number) => void;
+  onRemoveSlotByIdOnDate?: (date: string, slotId: string) => void;
+  onStartFocus?: (issueId: number, slotId?: string) => void;
   onPreviewLeftPaneWidth?: (width: number | null) => void;
   onChangeLeftPaneWidth?: (width: number) => void;
   onView?: (issueId: number) => void;
@@ -230,9 +238,14 @@ function sameHoverState(a: TimetableHoverState, b: TimetableHoverState): boolean
   );
 }
 
-function activeTimerModeFor(dailyState: TimetableDailyState, issueId: number): TimetableCardTimerMode | null {
+function activeTimerModeFor(
+  dailyState: TimetableDailyState,
+  issueId: number,
+  slotKey?: string,
+): TimetableCardTimerMode | null {
   const { timer } = dailyState;
   if (timer.issueId !== issueId) return null;
+  if (timer.slotId && slotKey && timer.slotId !== slotKey) return null;
   if (timer.mode === 'focus' || timer.mode === 'light_interruption' || timer.mode === 'heavy_interruption') {
     return timer.mode;
   }
@@ -286,10 +299,14 @@ export function TimetableCanvasBoard({
   onToggleSubtasks,
   onPlaceOrMoveSlot,
   onPlaceOrMoveSlotOnDate,
+  onAddSlotOnDate,
+  onMoveSlotByIdOnDate,
   onResizeSlot,
   onResizeSlotOnDate,
+  onResizeSlotByIdOnDate,
   onRemoveSlot,
   onRemoveSlotOnDate,
+  onRemoveSlotByIdOnDate,
   onStartFocus,
   onPreviewLeftPaneWidth,
   onChangeLeftPaneWidth,
@@ -897,22 +914,26 @@ export function TimetableCanvasBoard({
         timeRangeLabel: formatSlotTimeRange(slot, labels.timetable_record_minutes_chip),
         isOverlapping,
         overlapLabel: labels.timetable_exec_overlap_badge ?? 'Overlap',
-        activeTimerMode: isToday && !isProtected ? activeTimerModeFor(dailyState, slot.issueId) : null,
+        activeTimerMode: isToday && !isProtected ? activeTimerModeFor(dailyState, slot.issueId, getSlotKey(slot)) : null,
         showPlayButton: isToday && !isProtected && Boolean(onStartFocus),
         muted: isProtected,
         allowResize: !isProtected,
       };
     };
 
-    const draggingSlotId = pointerState.phase === 'dragging' && pointerState.source === 'slot'
-      ? pointerState.issueId
+    const draggingSlotKey = pointerState.phase === 'dragging' && pointerState.source === 'slot'
+      ? (pointerState.slotId ?? String(pointerState.issueId))
       : null;
+    const draggingSourceDate = pointerState.phase === 'dragging' && pointerState.source === 'slot'
+      ? pointerState.sourceDate
+      : undefined;
 
     const yesterdayDate = geometry.dayColumns.find((col) => col.role === 'yesterday')?.date ?? null;
     const todayDate = geometry.dayColumns.find((col) => col.role === 'today')?.date ?? null;
     const slotHits: TimetableHitSnapshot['slots'] = [];
     for (const item of geometry.slots) {
-      if (draggingSlotId === item.slot.issueId) continue;
+      const slotKey = getSlotKey(item.slot);
+      if (draggingSlotKey === slotKey && (!draggingSourceDate || item.date === draggingSourceDate)) continue;
       const isProtected = yesterdayDate !== null && item.date === yesterdayDate;
       const isToday = todayDate === null || !item.date || item.date === todayDate;
       const hits = drawTimetableSlotCard(
@@ -925,6 +946,7 @@ export function TimetableCanvasBoard({
       );
       slotHits.push({
         ...(item.date ? { date: item.date } : {}),
+        slotId: slotKey,
         issueId: item.slot.issueId,
         startMinutes: item.slot.startMinutes,
         durationMinutes: item.slot.durationMinutes,
@@ -1221,7 +1243,11 @@ export function TimetableCanvasBoard({
       return;
     }
     if (hit.kind === 'slot_play') {
-      onStartFocus?.(hit.issueId);
+      if (hit.slotId && hit.slotId !== String(hit.issueId)) {
+        onStartFocus?.(hit.issueId, hit.slotId);
+      } else {
+        onStartFocus?.(hit.issueId);
+      }
       return;
     }
     if (hit.kind === 'left_subtask_toggle') {
@@ -1229,7 +1255,9 @@ export function TimetableCanvasBoard({
       return;
     }
     if (hit.kind === 'slot_remove') {
-      if (hit.date && onRemoveSlotOnDate) {
+      if (hit.slotId && onRemoveSlotByIdOnDate) {
+        onRemoveSlotByIdOnDate(hit.date ?? dailyState.date, hit.slotId);
+      } else if (hit.date && onRemoveSlotOnDate) {
         onRemoveSlotOnDate(hit.date, hit.issueId);
       } else {
         onRemoveSlot(hit.issueId);
@@ -1316,6 +1344,7 @@ export function TimetableCanvasBoard({
     if (hit.kind === 'slot_resize') {
       pointerRef.current = startTimetableResize({
         issueId: hit.issueId,
+        ...(hit.slotId ? { slotId: hit.slotId } : {}),
         ...(hit.date ? { date: hit.date } : {}),
         pointerId: event.pointerId,
         startY: point.y,
@@ -1330,6 +1359,9 @@ export function TimetableCanvasBoard({
     }
     if (hit.kind === 'left_card' || hit.kind === 'left_card_subject') {
       const existing = allSlotsByIssueId[String(hit.issueId)];
+      const nextDuration = onAddSlotOnDate
+        ? resolveDefaultSlotDurationMinutes(defaultSlotDurationMinutes)
+        : (existing?.durationMinutes ?? resolveDefaultSlotDurationMinutes(defaultSlotDurationMinutes));
       pointerRef.current = startTimetableCardPress({
         issueId: hit.issueId,
         source: 'left',
@@ -1339,7 +1371,7 @@ export function TimetableCanvasBoard({
           x: point.x - hit.body.x,
           y: point.y + scrollRef.current.left - hit.body.y,
         },
-        durationMinutes: existing?.durationMinutes ?? resolveDefaultSlotDurationMinutes(defaultSlotDurationMinutes),
+        durationMinutes: nextDuration,
       });
       event.currentTarget.setPointerCapture?.(event.pointerId);
       applyCursor('move');
@@ -1351,6 +1383,7 @@ export function TimetableCanvasBoard({
       const overlayWidth = Math.max(180, Math.min(colCardWidth, dropzoneWidth));
       pointerRef.current = startTimetableCardPress({
         issueId: hit.issueId,
+        ...(hit.slotId ? { slotId: hit.slotId } : {}),
         source: 'slot',
         ...(hit.date ? { sourceDate: hit.date } : {}),
         pointerId: event.pointerId,
@@ -1461,19 +1494,32 @@ export function TimetableCanvasBoard({
       }
     } else if (action.kind === 'place_or_move') {
       const clampedDuration = Math.min(action.durationMinutes, timelineRange.endMinutes - action.startMinutes);
-      if (action.date && onPlaceOrMoveSlotOnDate) {
+      if (action.source === 'left' && onAddSlotOnDate) {
+        onAddSlotOnDate(action.date ?? dailyState.date, action.issueId, action.startMinutes, clampedDuration);
+      } else if (action.source === 'slot' && action.slotId && onMoveSlotByIdOnDate) {
+        onMoveSlotByIdOnDate(
+          action.sourceDate ?? dailyState.date,
+          action.slotId,
+          action.date ?? dailyState.date,
+          action.startMinutes,
+        );
+      } else if (action.date && onPlaceOrMoveSlotOnDate) {
         onPlaceOrMoveSlotOnDate(action.date, action.issueId, action.startMinutes, clampedDuration);
       } else {
         onPlaceOrMoveSlot(action.issueId, action.startMinutes, clampedDuration);
       }
     } else if (action.kind === 'remove_slot') {
-      if (action.date && onRemoveSlotOnDate) {
+      if (action.slotId && onRemoveSlotByIdOnDate) {
+        onRemoveSlotByIdOnDate(action.date ?? dailyState.date, action.slotId);
+      } else if (action.date && onRemoveSlotOnDate) {
         onRemoveSlotOnDate(action.date, action.issueId);
       } else {
         onRemoveSlot(action.issueId);
       }
     } else if (action.kind === 'resize') {
-      if (action.date && onResizeSlotOnDate) {
+      if (action.slotId && onResizeSlotByIdOnDate) {
+        onResizeSlotByIdOnDate(action.date ?? dailyState.date, action.slotId, action.durationMinutes);
+      } else if (action.date && onResizeSlotOnDate) {
         onResizeSlotOnDate(action.date, action.issueId, action.durationMinutes);
       } else {
         onResizeSlot(action.issueId, action.durationMinutes);
@@ -1752,6 +1798,10 @@ export function TimetableCanvasBoard({
 
         {mirrorSlotItems.map((item) => {
           const { slot, columnIndex, columnCount, isOverlapping, date: slotDate, role: slotRole } = item;
+          const slotKey = getSlotKey(slot);
+          const isPrimarySlot = slotKey === String(slot.issueId);
+          const slotTestId = isPrimarySlot ? `timetable-slot-${slot.issueId}` : `timetable-slot-${slotKey}`;
+          const resizeTestId = isPrimarySlot ? `timetable-resize-${slot.issueId}` : `timetable-resize-${slotKey}`;
           const isProtected = slotRole === 'yesterday';
           const isToday = slotRole === 'today';
           const entity = entityById.get(slot.issueId);
@@ -1759,8 +1809,9 @@ export function TimetableCanvasBoard({
           const busy = isBusy(slot.issueId);
           return (
             <div
-              key={`${slotDate}:${slot.issueId}`}
-              data-testid={`timetable-slot-${slot.issueId}`}
+              key={`${slotDate}:${slotKey}`}
+              data-testid={slotTestId}
+              data-slot-id={slotKey}
               data-date={slotDate}
               data-protected={isProtected ? 'true' : 'false'}
               data-overlapping={isOverlapping ? 'true' : 'false'}
@@ -1823,7 +1874,13 @@ export function TimetableCanvasBoard({
                 <button
                   type="button"
                   aria-label={`${labels.timetable_timer_start ?? 'Start focus timer'} slot #${slot.issueId}`}
-                  onClick={() => onStartFocus(slot.issueId)}
+                  onClick={() => {
+                    if (isPrimarySlot) {
+                      onStartFocus(slot.issueId);
+                    } else {
+                      onStartFocus(slot.issueId, slotKey);
+                    }
+                  }}
                 >
                   ▶
                 </button>
@@ -1832,7 +1889,9 @@ export function TimetableCanvasBoard({
                 type="button"
                 aria-label={`${labels.timetable_exec_remove_slot ?? 'Remove slot'} #${slot.issueId}`}
                 onClick={() => {
-                  if (showDayHeaders && onRemoveSlotOnDate) {
+                  if (onRemoveSlotByIdOnDate) {
+                    onRemoveSlotByIdOnDate(slotDate, slotKey);
+                  } else if (showDayHeaders && onRemoveSlotOnDate) {
                     onRemoveSlotOnDate(slotDate, slot.issueId);
                   } else {
                     onRemoveSlot(slot.issueId);
@@ -1846,20 +1905,24 @@ export function TimetableCanvasBoard({
                   role="separator"
                   aria-orientation="horizontal"
                   aria-label={`${labels.timetable_exec_resize_slot ?? 'Resize slot duration'} #${slot.issueId}`}
-                  data-testid={`timetable-resize-${slot.issueId}`}
+                  data-testid={resizeTestId}
                   tabIndex={0}
                   onKeyDown={(event) => {
                     const step = resolveSnapMinutes(snapMinutes);
                     if (event.key === 'ArrowDown') {
                       event.preventDefault();
-                      if (showDayHeaders && onResizeSlotOnDate) {
+                      if (onResizeSlotByIdOnDate) {
+                        onResizeSlotByIdOnDate(slotDate, slotKey, slot.durationMinutes + step);
+                      } else if (showDayHeaders && onResizeSlotOnDate) {
                         onResizeSlotOnDate(slotDate, slot.issueId, slot.durationMinutes + step);
                       } else {
                         onResizeSlot(slot.issueId, slot.durationMinutes + step);
                       }
                     } else if (event.key === 'ArrowUp') {
                       event.preventDefault();
-                      if (showDayHeaders && onResizeSlotOnDate) {
+                      if (onResizeSlotByIdOnDate) {
+                        onResizeSlotByIdOnDate(slotDate, slotKey, slot.durationMinutes - step);
+                      } else if (showDayHeaders && onResizeSlotOnDate) {
                         onResizeSlotOnDate(slotDate, slot.issueId, slot.durationMinutes - step);
                       } else {
                         onResizeSlot(slot.issueId, slot.durationMinutes - step);

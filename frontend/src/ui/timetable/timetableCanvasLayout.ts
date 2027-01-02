@@ -101,6 +101,7 @@ export type TimetableLeftCardHitRect = {
 
 export type TimetableSlotHitRect = {
   date?: string;
+  slotId?: string;
   issueId: number;
   startMinutes: number;
   durationMinutes: number;
@@ -141,15 +142,15 @@ export type TimetableHitTarget =
   | { kind: 'left_subtask_edit'; issueId: number; subtaskId: number }
   | { kind: 'left_subtask_delete'; issueId: number; subtaskId: number }
   | { kind: 'left_card'; issueId: number; body: Rect }
-  | { kind: 'slot_play'; issueId: number; date?: string }
-  | { kind: 'slot_remove'; issueId: number; date?: string }
+  | { kind: 'slot_play'; issueId: number; slotId?: string; date?: string }
+  | { kind: 'slot_remove'; issueId: number; slotId?: string; date?: string }
   | { kind: 'slot_edit'; issueId: number; date?: string }
   | { kind: 'slot_priority'; issueId: number; date?: string }
   | { kind: 'slot_date'; issueId: number; date?: string }
   | { kind: 'slot_progress'; issueId: number; date?: string }
-  | { kind: 'slot_subject'; issueId: number; date?: string; startMinutes: number; durationMinutes: number; body: Rect }
-  | { kind: 'slot_resize'; issueId: number; date?: string; startMinutes: number; durationMinutes: number }
-  | { kind: 'slot_body'; issueId: number; date?: string; startMinutes: number; durationMinutes: number; body: Rect }
+  | { kind: 'slot_subject'; issueId: number; slotId?: string; date?: string; startMinutes: number; durationMinutes: number; body: Rect }
+  | { kind: 'slot_resize'; issueId: number; slotId?: string; date?: string; startMinutes: number; durationMinutes: number }
+  | { kind: 'slot_body'; issueId: number; slotId?: string; date?: string; startMinutes: number; durationMinutes: number; body: Rect }
   | { kind: 'none' };
 
 export function minutesToTimelineY(
@@ -443,11 +444,12 @@ export function hitTestTimetableCanvas(
   for (let index = snapshot.slots.length - 1; index >= 0; index -= 1) {
     const slot = snapshot.slots[index];
     const dateProp = slot.date ? { date: slot.date } : {};
+    const slotIdProp = slot.slotId ? { slotId: slot.slotId } : {};
     if (pointInRect(rightPoint, slot.playButton)) {
-      return { kind: 'slot_play', issueId: slot.issueId, ...dateProp };
+      return { kind: 'slot_play', issueId: slot.issueId, ...slotIdProp, ...dateProp };
     }
     if (pointInRect(rightPoint, slot.removeButton)) {
-      return { kind: 'slot_remove', issueId: slot.issueId, ...dateProp };
+      return { kind: 'slot_remove', issueId: slot.issueId, ...slotIdProp, ...dateProp };
     }
     if (pointInRect(rightPoint, slot.editButton ?? null)) {
       return { kind: 'slot_edit', issueId: slot.issueId, ...dateProp };
@@ -465,6 +467,7 @@ export function hitTestTimetableCanvas(
       return {
         kind: 'slot_subject',
         issueId: slot.issueId,
+        ...slotIdProp,
         ...dateProp,
         startMinutes: slot.startMinutes,
         durationMinutes: slot.durationMinutes,
@@ -475,6 +478,7 @@ export function hitTestTimetableCanvas(
       return {
         kind: 'slot_resize',
         issueId: slot.issueId,
+        ...slotIdProp,
         ...dateProp,
         startMinutes: slot.startMinutes,
         durationMinutes: slot.durationMinutes,
@@ -484,6 +488,7 @@ export function hitTestTimetableCanvas(
       return {
         kind: 'slot_body',
         issueId: slot.issueId,
+        ...slotIdProp,
         ...dateProp,
         startMinutes: slot.startMinutes,
         durationMinutes: slot.durationMinutes,

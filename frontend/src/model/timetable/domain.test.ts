@@ -7,6 +7,7 @@ import {
   createEmptyTimetableDailyState,
 } from './defaults';
 import {
+  addSlotOnDate,
   assignExtraIssueColumnIndex,
   buildTimelineDayColumns,
   FULL_DAY_RANGE,
@@ -14,13 +15,17 @@ import {
   clearUnclosedSlots,
   countSlotsOutsideRange,
   detectOverlappingIssueIds,
+  diffIsoDates,
   extractSlotsByDate,
   filterSlotsWithinRange,
   floorToSlotStep,
+  generateNextSlotId,
   getAllScheduledIssueIds,
+  getSlotKey,
   getSlotsForDate,
   getYesterdayOpenSlots,
   minutesToRedmineHours,
+  moveSlotByIdOnDate,
   needsRolloverConfirmation,
   parseAutoShiftOnHeavyInterrupt,
   parseMaxTimelineDays,
@@ -29,25 +34,31 @@ import {
   parseSnapMinutes,
   parseDefaultSlotDurationMinutes,
   parseTimelineRange,
+  parseVisibleWeekdays,
   placeHeavyInterruptSlot,
   placeOrMoveSlot,
   placeOrMoveSlotOnDate,
   prependExtraIssueId,
   removeDeletedIssues,
   removeSlot,
+  removeSlotByIdOnDate,
   removeSlotOnDate,
   resizeSlot,
+  resizeSlotByIdOnDate,
   resizeSlotOnDate,
   resolveAutoShiftOnHeavyInterrupt,
   resolveDefaultSlotDurationMinutes,
   resolveDefaultTargetStatusIds,
   resolveDisplayTimelineDays,
   resolveEffectiveFixedBands,
+  resolveLastScheduledPastDate,
   resolveLeftPaneWidth,
   resolveMaxTimelineDays,
   resolveOrderedTargetStatusIds,
+  resolvePreviousVisibleDate,
   resolveSnapMinutes,
   resolveTimelineRange,
+  resolveVisibleWeekdays,
   rolloverYesterdayOpenSlotsToToday,
   roundUpToFiveMinutes,
   shiftIsoDate,
@@ -55,6 +66,7 @@ import {
   snapToQuarterHour,
   snapToSlotStep,
   toggleTargetStatusId,
+  toggleVisibleWeekday,
   validateFixedBands,
 } from './domain';
 import type { TimetableDailyState, TimetableStatusOption } from './types';
@@ -1121,5 +1133,241 @@ describe('multi-day timeline settings, columns, and slotsByDate', () => {
     });
 
     expect(rolloverYesterdayOpenSlotsToToday(rolled, '2026-05-10', new Set([11]), 300)).toBe(rolled);
+  });
+
+  describe('visibleWeekdays', () => {
+    it('normalizes unsorted/duplicate weekdays and filters partial invalid entries', () => {
+      expect(parseVisibleWeekdays([5, 1, 3, 1, 5])).toEqual([1, 3, 5]);
+      expect(parseVisibleWeekdays([6, -1, 7, 1.5, '2', 0, 2])).toEqual([0, 2, 6]);
+      expect(resolveVisibleWeekdays([5, 1])).toEqual([1, 5]);
+    });
+
+    it('falls back to all weekdays when missing, empty, invalid, or non-array', () => {
+      const allDays = [0, 1, 2, 3, 4, 5, 6];
+      expect(parseVisibleWeekdays(undefined)).toBeUndefined();
+      expect(parseVisibleWeekdays([])).toBeUndefined();
+      expect(parseVisibleWeekdays([-1, 7, 1.5, 'mon'])).toBeUndefined();
+      expect(resolveVisibleWeekdays(undefined)).toEqual(allDays);
+      expect(resolveVisibleWeekdays([])).toEqual(allDays);
+    });
+
+    it('toggles weekdays while preventing removal of the last remaining weekday', () => {
+      expect(toggleVisibleWeekday([1, 2, 3], 2)).toEqual([1, 3]);
+      expect(toggleVisibleWeekday([1, 5], 3)).toEqual([1, 3, 5]);
+      expect(toggleVisibleWeekday([1], 1)).toEqual([1]);
+    });
+
+    it('persists valid visibleWeekdays in parseTimetableSettings and falls back on corrupt inputs', () => {
+      const statuses: TimetableStatusOption[] = [{ id: 2, name: 'Today', isClosed: false }];
+      const valid = parseTimetableSettings(JSON.stringify({
+        version: 1,
+        updatedAt: 100,
+        targetStatusIds: [2],
+        visibleWeekdays: [5, 1, 2, 3, 4, 9],
+      }), statuses);
+      const invalid = parseTimetableSettings(JSON.stringify({
+        version: 1,
+        updatedAt: 200,
+        targetStatusIds: [2],
+        intakeIssueId: 42,
+        visibleWeekdays: [],
+      }), statuses);
+      expect(valid.visibleWeekdays).toEqual([1, 2, 3, 4, 5]);
+      expect(invalid.visibleWeekdays).toBeUndefined();
+      expect(invalid.intakeIssueId).toBe(42);
+    });
+
+    it('skips hidden weekdays in future columns starting from Friday', () => {
+      expect(buildTimelineDayColumns('2026-05-08', 5, 5, [1, 2, 3, 4, 5])).toEqual([
+        { date: '2026-05-07', offsetDays: -1, role: 'yesterday' },
+        { date: '2026-05-08', offsetDays: 0, role: 'today' },
+        { date: '2026-05-11', offsetDays: 3, role: 'future' },
+        { date: '2026-05-12', offsetDays: 4, role: 'future' },
+        { date: '2026-05-13', offsetDays: 5, role: 'future' },
+      ]);
+    });
+
+    it('always includes today even when today weekday is hidden', () => {
+      expect(buildTimelineDayColumns('2026-05-09', 1, 5, [1, 2, 3, 4, 5])).toEqual([
+        { date: '2026-05-09', offsetDays: 0, role: 'today' },
+      ]);
+      expect(buildTimelineDayColumns('2026-05-09', 5, 5, [1, 2, 3, 4, 5])).toEqual([
+        { date: '2026-05-08', offsetDays: -1, role: 'yesterday' },
+        { date: '2026-05-09', offsetDays: 0, role: 'today' },
+        { date: '2026-05-11', offsetDays: 2, role: 'future' },
+        { date: '2026-05-12', offsetDays: 3, role: 'future' },
+        { date: '2026-05-13', offsetDays: 4, role: 'future' },
+      ]);
+    });
+
+    it('steps across full weeks when only one weekday is visible', () => {
+      expect(buildTimelineDayColumns('2026-05-08', 4, 5, [1])).toEqual([
+        { date: '2026-05-04', offsetDays: -4, role: 'yesterday' },
+        { date: '2026-05-08', offsetDays: 0, role: 'today' },
+        { date: '2026-05-11', offsetDays: 3, role: 'future' },
+        { date: '2026-05-18', offsetDays: 10, role: 'future' },
+      ]);
+    });
+  });
+
+  describe('last scheduled past day', () => {
+    it('computes UTC calendar day differences and returns null for invalid dates', () => {
+      expect(diffIsoDates('2026-05-11', '2026-05-08')).toBe(-3);
+      expect(diffIsoDates('2026-05-10', '2026-05-09')).toBe(-1);
+      expect(diffIsoDates('2026-05-08', '2026-05-11')).toBe(3);
+      expect(diffIsoDates('invalid', '2026-05-11')).toBeNull();
+    });
+
+    it('resolves the latest past date with at least one open slot skipping all-closed dates', () => {
+      let state = createEmptyTimetableDailyState('2026-05-11', 100);
+      state = placeOrMoveSlotOnDate(state, '2026-05-06', 10, 600, 30, 110);
+      state = placeOrMoveSlotOnDate(state, '2026-05-08', 11, 600, 30, 120);
+      state = placeOrMoveSlotOnDate(state, '2026-05-12', 12, 600, 30, 130);
+
+      expect(resolveLastScheduledPastDate(state, '2026-05-11', new Set())).toBe('2026-05-08');
+      expect(resolveLastScheduledPastDate(state, '2026-05-11', new Set([11]))).toBe('2026-05-06');
+      expect(resolveLastScheduledPastDate(state, '2026-05-11', new Set([10, 11]))).toBeNull();
+    });
+
+    it('resolves the previous visible weekday when no past open slots exist', () => {
+      expect(resolvePreviousVisibleDate('2026-05-11', [1, 2, 3, 4, 5])).toBe('2026-05-08');
+      expect(resolvePreviousVisibleDate('2026-05-11', [0, 1, 2, 3, 4, 5, 6])).toBe('2026-05-10');
+      expect(resolvePreviousVisibleDate('invalid', [1, 2, 3, 4, 5])).toBe('invalid');
+    });
+
+    it('uses pastDateOverride when valid and earlier than today, otherwise falls back to previous visible weekday', () => {
+      expect(buildTimelineDayColumns('2026-05-11', 3, 5, [1, 2, 3, 4, 5], '2026-05-07')).toEqual([
+        { date: '2026-05-07', offsetDays: -4, role: 'yesterday' },
+        { date: '2026-05-11', offsetDays: 0, role: 'today' },
+        { date: '2026-05-12', offsetDays: 1, role: 'future' },
+      ]);
+      expect(buildTimelineDayColumns('2026-05-11', 2, 5, [1, 2, 3, 4, 5], null)).toEqual([
+        { date: '2026-05-08', offsetDays: -3, role: 'yesterday' },
+        { date: '2026-05-11', offsetDays: 0, role: 'today' },
+      ]);
+      expect(buildTimelineDayColumns('2026-05-11', 2, 5, [1, 2, 3, 4, 5], '2026-05-12')).toEqual([
+        { date: '2026-05-08', offsetDays: -3, role: 'yesterday' },
+        { date: '2026-05-11', offsetDays: 0, role: 'today' },
+      ]);
+    });
+
+    it('finds and rolls over open slots from the latest scheduled past date across a weekend', () => {
+      let state = createEmptyTimetableDailyState('2026-05-11', 100);
+      state = placeOrMoveSlotOnDate(state, '2026-05-08', 10, 600, 45, 110);
+      state = placeOrMoveSlotOnDate(state, '2026-05-08', 11, 660, 30, 120);
+      state = placeOrMoveSlotOnDate(state, '2026-05-11', 20, 600, 30, 130);
+
+      expect(getYesterdayOpenSlots(state, '2026-05-11', new Set([11]))).toEqual([
+        { issueId: 10, startMinutes: 600, durationMinutes: 45 },
+      ]);
+
+      const rolled = rolloverYesterdayOpenSlotsToToday(state, '2026-05-11', new Set([11]), 200);
+      expect(rolled.slots).toEqual({
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 45 },
+        '20': { issueId: 20, startMinutes: 600, durationMinutes: 30 },
+      });
+      expect(getSlotsForDate(rolled, '2026-05-08')).toEqual({
+        '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 },
+      });
+    });
+  });
+
+  describe('multi-slot per issue foundation', () => {
+    it('adds multiple slots for the same issue on the same day and across dates with unique IDs', () => {
+      let state = createEmptyTimetableDailyState('2026-05-10', 100);
+      expect(getSlotKey({ issueId: 10, startMinutes: 540, durationMinutes: 30 })).toBe('10');
+      expect(generateNextSlotId(state, 10)).toBe('10');
+
+      state = addSlotOnDate(state, '2026-05-10', 10, 540, 30, 110);
+      state = addSlotOnDate(state, '2026-05-10', 10, 667, 45, 120, 15);
+      state = addSlotOnDate(state, '2026-05-11', 10, 600, 60, 130);
+
+      expect(state.slots).toEqual({
+        '10': { issueId: 10, startMinutes: 540, durationMinutes: 30 },
+        '10#2': { id: '10#2', issueId: 10, startMinutes: 660, durationMinutes: 45 },
+      });
+      expect(getSlotsForDate(state, '2026-05-11')).toEqual({
+        '10#3': { id: '10#3', issueId: 10, startMinutes: 600, durationMinutes: 60 },
+      });
+    });
+
+    it('moves, resizes, and removes only the targeted slotId while preserving siblings', () => {
+      let state = createEmptyTimetableDailyState('2026-05-10', 100);
+      state = addSlotOnDate(state, '2026-05-10', 10, 540, 30, 110);
+      state = addSlotOnDate(state, '2026-05-10', 10, 660, 45, 120);
+      expect(moveSlotByIdOnDate(state, '2026-05-10', 'missing', '2026-05-11', 600, 125)).toBe(state);
+
+      const moved = moveSlotByIdOnDate(state, '2026-05-10', '10#2', '2026-05-11', 725, 130, 15);
+      const resized = resizeSlotByIdOnDate(moved, '2026-05-11', '10#2', 90, 140, 15);
+      const removed = removeSlotByIdOnDate(resized, '2026-05-10', '10', 150);
+
+      expect(removed.slots).toEqual({});
+      expect(getSlotsForDate(removed, '2026-05-11')).toEqual({
+        '10#2': { id: '10#2', issueId: 10, startMinutes: 720, durationMinutes: 90 },
+      });
+    });
+
+    it('round-trips same-day and cross-day sibling slots and deduplicates identical slot keys', () => {
+      const parsed = parseTimetableDailyState(JSON.stringify({
+        version: 1,
+        date: '2026-05-10',
+        updatedAt: 300,
+        slots: {
+          '10': { issueId: 10, startMinutes: 540, durationMinutes: 30 },
+          '10#2': { id: '10#2', issueId: 10, startMinutes: 660, durationMinutes: 30 },
+        },
+        slotsByDate: {
+          '2026-05-11': {
+            '10#2': { id: '10#2', issueId: 10, startMinutes: 700, durationMinutes: 30 },
+            '10#3': { id: '10#3', issueId: 10, startMinutes: 780, durationMinutes: 45 },
+          },
+        },
+        dailyLogs: {},
+        timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+      }), '2026-05-10');
+
+      expect(Object.keys(parsed.slots)).toEqual(['10', '10#2']);
+      expect(Object.keys(getSlotsForDate(parsed, '2026-05-11'))).toEqual(['10#3']);
+    });
+
+    it('deletes all sibling slots for a deleted issue across all dates', () => {
+      let state = createEmptyTimetableDailyState('2026-05-10', 100);
+      state = addSlotOnDate(state, '2026-05-10', 10, 540, 30, 110);
+      state = addSlotOnDate(state, '2026-05-10', 10, 660, 30, 120);
+      state = addSlotOnDate(state, '2026-05-11', 10, 600, 30, 130);
+      state = addSlotOnDate(state, '2026-05-10', 20, 720, 30, 140);
+
+      const deleted = removeDeletedIssues(state, [10], 150);
+      expect(deleted.slots).toEqual({ '20': { issueId: 20, startMinutes: 720, durationMinutes: 30 } });
+      expect(deleted.slotsByDate).toBeUndefined();
+    });
+
+    it('rolls over sibling past slots without overwriting an existing same-issue slot on today', () => {
+      let state = createEmptyTimetableDailyState('2026-05-10', 100);
+      state = addSlotOnDate(state, '2026-05-10', 10, 600, 30, 110);
+      state = addSlotOnDate(state, '2026-05-09', 10, 540, 30, 120);
+      state = addSlotOnDate(state, '2026-05-09', 10, 720, 45, 130);
+
+      const rolled = rolloverYesterdayOpenSlotsToToday(state, '2026-05-10', new Set(), 200);
+      expect(Object.values(rolled.slots).map((s) => s.startMinutes).sort((a, b) => a - b)).toEqual([540, 600, 720]);
+      expect(getSlotsForDate(rolled, '2026-05-09')).toEqual({});
+    });
+
+    it('cascades heavy interruption shifts across sibling slots without clobbering them or other dates', () => {
+      let state = createEmptyTimetableDailyState('2026-05-10', 100);
+      state = addSlotOnDate(state, '2026-05-10', 10, 600, 30, 110);
+      state = addSlotOnDate(state, '2026-05-10', 10, 630, 30, 120);
+      state = addSlotOnDate(state, '2026-05-11', 99, 600, 30, 130);
+
+      const res = placeHeavyInterruptSlot(state, 99, 600, 200, { snapMinutes: 15, durationMinutes: 30, autoShift: true });
+      expect(res.placed).toBe(true);
+      expect(res.state.slots['10'].startMinutes).toBe(630);
+      expect(res.state.slots['10#2'].startMinutes).toBe(660);
+      expect(getSlotsForDate(res.state, '2026-05-11')['99']).toEqual({
+        issueId: 99,
+        startMinutes: 600,
+        durationMinutes: 30,
+      });
+    });
   });
 });

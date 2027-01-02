@@ -122,7 +122,7 @@ test('execution view switches cleanly from toolbar, places and removes timeline 
   const canvasBox = await canvas.boundingBox();
   expect(canvasBox.width).toBeGreaterThan(400);
   expect(canvasBox.height).toBeGreaterThan(200);
-  await page.mouse.move(canvasBox.x + 120, canvasBox.y + 40);
+  await page.mouse.move(canvasBox.x + 120, canvasBox.y + 72);
   await page.mouse.down();
   await page.mouse.move(canvasBox.x + 520, canvasBox.y + 120, { steps: 10 });
   await page.mouse.up();
@@ -152,7 +152,9 @@ test('focus timer and light interruption post real time entry and resume origina
   const focusIssue = loggableIssues[0];
   const intakeIssue = loggableIssues[1];
 
-  await page.evaluate(({ settingsKey, intakeId, activityId, statusId }) => {
+  await page.evaluate(({ settingsKey, dailyKey, focusIssueId, intakeId, activityId, statusId }) => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     localStorage.setItem(settingsKey, JSON.stringify({
       version: 1,
       updatedAt: Date.now(),
@@ -162,13 +164,31 @@ test('focus timer and light interruption post real time entry and resume origina
       completeStatusId: null,
       targetStatusIds: [statusId],
     }));
-  }, { settingsKey: keys.settingsKey, intakeId: intakeIssue.id, activityId: defaultActivityId, statusId: focusIssue.status_id });
+    localStorage.setItem(dailyKey, JSON.stringify({
+      version: 1,
+      date: today,
+      updatedAt: Date.now(),
+      slots: {
+        [String(focusIssueId)]: { issueId: focusIssueId, startMinutes: 540, durationMinutes: 60 },
+      },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+  }, {
+    settingsKey: keys.settingsKey,
+    dailyKey: keys.dailyKey,
+    focusIssueId: focusIssue.id,
+    intakeId: intakeIssue.id,
+    activityId: defaultActivityId,
+    statusId: focusIssue.status_id,
+  });
   await page.reload();
   await expect(page.locator('.rk-canvas-board')).toBeVisible();
 
   await page.getByRole('button', { name: labels.timetable_exec_open }).click();
+  await expect(page.getByTestId(`timetable-slot-${focusIssue.id}`)).toBeAttached();
   const timerBar = page.getByTestId('timetable-timer-bar');
-  await page.getByRole('button', { name: `${labels.timetable_timer_start} #${focusIssue.id}` }).press('Enter');
+  await page.getByRole('button', { name: `${labels.timetable_timer_start} slot #${focusIssue.id}` }).press('Enter');
   await expect(timerBar).toHaveAttribute('data-mode', 'focus');
 
   await page.getByRole('button', { name: labels.timetable_timer_light_interrupt }).click();
@@ -211,6 +231,9 @@ test('heavy interruption template creates real Redmine issue inline without auto
   let createdIssueId = null;
   try {
     await page.evaluate(({ settingsKey, projectId, trackerId, priorityId, statusId }) => {
+      const nowHour = new Date().getHours();
+      const timelineStartHour = nowHour < 12 ? 14 : 6;
+      const timelineEndHour = nowHour < 12 ? 18 : 10;
       localStorage.setItem(settingsKey, JSON.stringify({
         version: 1,
         updatedAt: Date.now(),
@@ -219,6 +242,8 @@ test('heavy interruption template creates real Redmine issue inline without auto
         startStatusId: null,
         completeStatusId: null,
         targetStatusIds: [statusId],
+        timelineStartHour,
+        timelineEndHour,
         heavyInterruptTemplates: [{
           id: 'tpl-e2e-incident',
           name: 'E2E Incident',
@@ -324,7 +349,18 @@ test('rollover modal discards previous-day data and timer state syncs across tab
     await pageB.getByRole('button', { name: labels.timetable_exec_open }).click();
     await expect(pageB.getByTestId('timetable-timer-bar')).toHaveCount(0);
 
-    await page.getByRole('button', { name: `${labels.timetable_timer_start} #${targetIssue.id}` }).press('Enter');
+    const canvas = page.getByTestId('timetable-canvas');
+    await expect(canvas).toBeVisible();
+    const canvasBox = await canvas.boundingBox();
+    expect(canvasBox.width).toBeGreaterThan(400);
+    expect(canvasBox.height).toBeGreaterThan(200);
+    await page.mouse.move(canvasBox.x + 120, canvasBox.y + 72);
+    await page.mouse.down();
+    await page.mouse.move(canvasBox.x + 520, canvasBox.y + 120, { steps: 10 });
+    await page.mouse.up();
+    await expect(page.getByTestId(`timetable-slot-${targetIssue.id}`)).toBeAttached();
+
+    await page.getByRole('button', { name: `${labels.timetable_timer_start} slot #${targetIssue.id}` }).press('Enter');
     await expect(page.getByTestId('timetable-timer-bar')).toHaveAttribute('data-mode', 'focus');
     await expect(pageB.getByTestId('timetable-timer-bar')).toHaveAttribute('data-mode', 'focus');
     await expect(pageB.getByTestId('timetable-timer-bar')).toContainText(`#${targetIssue.id}`);

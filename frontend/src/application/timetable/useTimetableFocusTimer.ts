@@ -191,7 +191,9 @@ export function useTimetableFocusTimer({
       return subscribeSecondClock(() => {
         const now = Date.now();
         if (isActiveSlotOverdue(dailyState, now) && activeIssueId !== null) {
-          const slot = dailyState.slots[String(activeIssueId)];
+          const slot = (dailyState.timer.slotId ? dailyState.slots[dailyState.timer.slotId] : undefined)
+            ?? dailyState.slots[String(activeIssueId)]
+            ?? Object.values(dailyState.slots).find((candidate) => candidate.issueId === activeIssueId);
           if (slot) {
             const notifyKey = `${activeIssueId}:${slot.durationMinutes}`;
             if (
@@ -245,8 +247,8 @@ export function useTimetableFocusTimer({
   }, [labels.timetable_timer_work_timer_active]);
 
   const startFocus = useCallback(
-    (issueId: number) => {
-      if (!canStartFocusTimer(dailyState, issueId)) {
+    (issueId: number, slotId?: string) => {
+      if (!canStartFocusTimer(dailyState, issueId, slotId)) {
         return;
       }
       if (workTimerActive) {
@@ -257,9 +259,9 @@ export function useTimetableFocusTimer({
       setFeedback(null);
       let started = false;
       updateDailyState((prev, now) => {
-        if (!canStartFocusTimer(prev, issueId)) return prev;
+        if (!canStartFocusTimer(prev, issueId, slotId)) return prev;
         started = true;
-        return startFocusTimer(prev, issueId, now);
+        return startFocusTimer(prev, issueId, now, slotId);
       });
 
       if (started && settings.startStatusId !== null) {

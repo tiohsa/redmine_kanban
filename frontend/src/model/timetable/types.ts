@@ -4,6 +4,7 @@ export type TimetableTimerMode = 'idle' | 'focus' | 'light_interruption' | 'heav
 export type TimetableSnapMinutes = 1 | 5 | 10 | 15;
 export type TimetableDefaultSlotDurationMinutes = 15 | 20 | 30 | 45 | 60;
 export type TimetableMaxDays = 1 | 2 | 3 | 4 | 5;
+export type TimetableWeekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 export type TimelineDayRole = 'yesterday' | 'today' | 'future';
 
 export type TimelineDayColumn = {
@@ -13,6 +14,7 @@ export type TimelineDayColumn = {
 };
 
 export type TimetableSlot = {
+  id?: string;
   issueId: number;
   startMinutes: number;
   durationMinutes: number;
@@ -27,6 +29,7 @@ export type TimetableDailyLog = {
 export type TimetableTimerState = {
   mode: TimetableTimerMode;
   issueId: number | null;
+  slotId?: string | null;
   returnIssueId: number | null;
   startedAt: number | null;
 };
@@ -59,6 +62,7 @@ export type TimetableSettings = {
   timelineEndMinutes?: number;
   maxTimelineDays?: TimetableMaxDays;
   displayTimelineDays?: TimetableMaxDays;
+  visibleWeekdays?: TimetableWeekday[];
   heavyInterruptTemplates?: HeavyInterruptTemplate[];
   fixedBands?: FixedBand[];
 };

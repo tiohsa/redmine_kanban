@@ -45,6 +45,22 @@ describe('timetableStorage', () => {
     expect(readTimetableSettings(key, statuses)).toEqual(newer);
   });
 
+  it('persists visibleWeekdays and rejects stale writes with older updatedAt', () => {
+    const key = timetableSettingsStorageKey('/projects/alpha/kanban/data', 7);
+    const newer = {
+      ...createDefaultTimetableSettings(statuses, 200),
+      visibleWeekdays: [1, 2, 3, 4, 5] as const,
+    };
+    const older = {
+      ...createDefaultTimetableSettings(statuses, 150),
+      visibleWeekdays: [0, 6] as const,
+    };
+
+    expect(writeTimetableSettings(key, { ...newer, visibleWeekdays: [...newer.visibleWeekdays] })).toBe(true);
+    expect(writeTimetableSettings(key, { ...older, visibleWeekdays: [...older.visibleWeekdays] })).toBe(false);
+    expect(readTimetableSettings(key, statuses).visibleWeekdays).toEqual([1, 2, 3, 4, 5]);
+  });
+
   it('persists daily state and rejects writes with older updatedAt', () => {
     const key = timetableDailyStorageKey('/projects/alpha/kanban/data', 7);
     const newer = {
@@ -56,6 +72,29 @@ describe('timetableStorage', () => {
     expect(writeTimetableDailyState(key, newer)).toBe(true);
     expect(writeTimetableDailyState(key, older)).toBe(false);
     expect(readTimetableDailyState(key, '2026-05-01')).toEqual(newer);
+  });
+
+  it('round-trips same-day and cross-day sibling slots through storage', () => {
+    const key = timetableDailyStorageKey('/projects/alpha/kanban/data', 7);
+    const state = {
+      ...createEmptyTimetableDailyState('2026-05-01', 300),
+      slots: {
+        '10': { issueId: 10, startMinutes: 540, durationMinutes: 30 },
+        '10#2': { id: '10#2', issueId: 10, startMinutes: 660, durationMinutes: 45 },
+      },
+      slotsByDate: {
+        '2026-05-01': {
+          '10': { issueId: 10, startMinutes: 540, durationMinutes: 30 },
+          '10#2': { id: '10#2', issueId: 10, startMinutes: 660, durationMinutes: 45 },
+        },
+        '2026-05-02': {
+          '10#3': { id: '10#3', issueId: 10, startMinutes: 600, durationMinutes: 60 },
+        },
+      },
+    };
+
+    expect(writeTimetableDailyState(key, state)).toBe(true);
+    expect(readTimetableDailyState(key, '2026-05-01')).toEqual(state);
   });
 
   it('recovers from corrupt stored JSON and swallows storage exceptions', () => {

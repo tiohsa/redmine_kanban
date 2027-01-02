@@ -76,6 +76,18 @@ describe('computeTimelineSlotLayout', () => {
       [3, 1, 2, true],
     ]);
   });
+
+  it('lays out overlapping sibling slots for the same issue deterministically by slot id', () => {
+    const layout = computeTimelineSlotLayout({
+      '10#2': { id: '10#2', issueId: 10, startMinutes: 600, durationMinutes: 30 },
+      '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+    });
+
+    expect(layout.map((item) => [item.slot.id ?? String(item.slot.issueId), item.columnIndex, item.columnCount])).toEqual([
+      ['10', 0, 2],
+      ['10#2', 1, 2],
+    ]);
+  });
 });
 
 describe('formatDropTimeBadge', () => {
