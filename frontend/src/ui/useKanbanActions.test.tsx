@@ -76,6 +76,7 @@ function renderActions(options: {
   isWorkTimerIssue?: (issueId: number) => boolean;
   timeEntryOnClose?: boolean;
   setIframeTimeEntryOperation?: (value: import('./iframe/timeEntryOperation').TimeEntryOperation | null) => void;
+  onIssuesDeleted?: (issueIds: readonly number[]) => void;
 } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const setError = options.setError ?? vi.fn();
@@ -95,6 +96,7 @@ function renderActions(options: {
       setNotice,
       setError,
       setIframeTimeEntryOperation,
+      onIssuesDeleted: options.onIssuesDeleted,
     }),
     { wrapper: createWrapper(queryClient) },
   );
@@ -839,5 +841,117 @@ describe('useKanbanActions snapshot-invalidated success', () => {
     expect(setIframeTimeEntryOperation).not.toHaveBeenCalled();
     if (options.canLogTime === false) expect(setNotice).toHaveBeenCalledWith('Time logging is unavailable');
     else expect(setNotice).toHaveBeenCalledTimes(1); // moveIssue clears any prior notice.
+  });
+
+  it('moveIssueAsync resolves true and suppresses close time entry iframe when suppressTimeEntryOnClose is true', async () => {
+    const board = makeBoardData(makeIssue(1));
+    board.columns = [
+      { id: 1, name: 'Open', is_closed: false, count: 1 },
+      { id: 2, name: 'Closed', is_closed: true, count: 0 },
+    ];
+    const setIframeTimeEntryOperation = vi.fn();
+    const setNotice = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      ok: true,
+      contract_version: 3,
+      issue: { ...makeIssue(1), status_id: 2, can_log_time: true, lock_version: 4 },
+    }), { status: 200 }));
+    const { result } = renderActions({ data: board, timeEntryOnClose: true, setNotice, setIframeTimeEntryOperation });
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.moveIssueAsync(1, 2, { suppressTimeEntryOnClose: true });
+    });
+
+    expect(ok).toBe(true);
+    expect(setIframeTimeEntryOperation).not.toHaveBeenCalled();
+    expect(setNotice).toHaveBeenCalledTimes(1);
+    expect(setNotice).toHaveBeenCalledWith(null);
+  });
+
+  it('moveIssueAsync resolves false on HTTP 422, skips setError when suppressError is true, and rolls back', async () => {
+    const board = makeBoardData(makeIssue(1));
+    board.columns = [
+      { id: 1, name: 'Open', is_closed: false, count: 1 },
+      { id: 2, name: 'In Progress', is_closed: false, count: 0 },
+    ];
+    const setError = vi.fn();
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, message: 'Transition denied', error: { code: 'WORKFLOW_TRANSITION_NOT_ALLOWED' } }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, contract_version: 3, entities: [makeIssue(1)] }), { status: 200 }));
+    const { result, queryClient } = renderActions({ data: board, setError });
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.moveIssueAsync(1, 2, { suppressError: true });
+    });
+
+    expect(ok).toBe(false);
+    expect(setError).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData<BoardData>(['kanban', 'board'])?.issues[0]?.status_id).toBe(1);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('onIssuesDeleted callback', () => {
+  it('calls onIssuesDeleted with deduplicated requested and cascaded deleted_issue_ids on success', async () => {
+    const board = makeBoardData(makeIssue(2));
+    const onIssuesDeleted = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true,
+      deleted_issue_ids: [2, 5, 2],
+    }), { status: 200 }));
+    const { result } = renderActions({ data: board, onIssuesDeleted });
+
+    await act(async () => {
+      await result.current.deleteIssue(2, board.issues[0]);
+    });
+
+    expect(onIssuesDeleted).toHaveBeenCalledTimes(1);
+    expect(onIssuesDeleted).toHaveBeenCalledWith([2, 5]);
+  });
+
+  it('calls onIssuesDeleted with the requested issueId when snapshot invalidation returns empty deleted_issue_ids', async () => {
+    const board = makeBoardData(makeIssue(2));
+    const onIssuesDeleted = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      if ((init?.method ?? 'GET') === 'DELETE') {
+        return new Response(JSON.stringify({
+          ok: true,
+          deleted_issue_ids: [],
+          invalidations: { board_snapshot: true },
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify(board), { status: 200 });
+    });
+    const { result } = renderActions({ data: board, onIssuesDeleted });
+
+    await act(async () => {
+      await result.current.deleteIssue(2, board.issues[0]);
+    });
+
+    expect(onIssuesDeleted).toHaveBeenCalledTimes(1);
+    expect(onIssuesDeleted).toHaveBeenCalledWith([2]);
+  });
+
+  it.each([
+    ['ok: false', async () => new Response(JSON.stringify({ ok: false, message: 'Denied' }), { status: 200 })],
+    ['HTTP 403', async () => new Response(JSON.stringify({ ok: false, message: 'Forbidden' }), { status: 403 })],
+    ['HTTP 409', async () => new Response(JSON.stringify({ ok: false, message: 'Conflict' }), { status: 409 })],
+    ['HTTP 422', async () => new Response(JSON.stringify({ ok: false, message: 'Invalid' }), { status: 422 })],
+    ['network error', async () => { throw new Error('Network down'); }],
+  ] as const)('does not call onIssuesDeleted on delete failure (%s)', async (_label, mockFetch) => {
+    const board = makeBoardData(makeIssue(2));
+    const onIssuesDeleted = vi.fn();
+    const setError = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(mockFetch);
+    const { result } = renderActions({ data: board, onIssuesDeleted, setError });
+
+    await act(async () => {
+      await result.current.deleteIssue(2, board.issues[0]);
+    });
+
+    expect(onIssuesDeleted).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenCalledTimes(1);
   });
 });

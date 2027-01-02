@@ -6,6 +6,8 @@ import {
   makeSubtaskSignature,
   measureCardHeight,
   measureCardHeightCached,
+  measureSingleLineCardHeight,
+  measureTimetableCardHeight,
 } from './BoardLayout';
 import { getMetrics } from './metrics';
 import { cellKey, type BoardState } from './state';
@@ -219,5 +221,62 @@ describe('BoardLayout card height', () => {
     expect(singleLine).toBe(34);
     expect(cache.size).toBe(2);
     expect(makeCardHeightCacheKey(issue, 14, 260, 1, 'standard')).not.toBe(makeCardHeightCacheKey(issue, 14, 260, 1, 'single_line'));
+  });
+});
+
+describe('BoardLayout timetable card height', () => {
+  const metrics = getMetrics(14);
+
+  it('matches single-line card height regardless of subtasks or unrecorded badge', () => {
+    const issue = makeIssue(1, {
+      subtasks: [{ id: 2, subject: 'Child', status_id: 1, is_closed: false }],
+    });
+    const height = measureTimetableCardHeight(issue, metrics, {
+      fontSize: 14,
+      cardDisplayMode: 'single_line',
+      subtasksExpanded: true,
+      hasUnrecordedBadge: true,
+    });
+    expect(height).toBe(measureSingleLineCardHeight(14));
+  });
+
+  it('returns toggle-aware collapsed height smaller than expanded height when subtasks exist', () => {
+    const issue = makeIssue(1, {
+      subtasks: [
+        { id: 2, subject: 'Child 1', status_id: 1, is_closed: false },
+        { id: 3, subject: 'Child 2', status_id: 1, is_closed: true },
+      ],
+    });
+    const withoutSubtasks = measureTimetableCardHeight(makeIssue(1), metrics, {
+      fontSize: 14,
+      cardWidth: 260,
+    });
+    const collapsed = measureTimetableCardHeight(issue, metrics, {
+      fontSize: 14,
+      cardWidth: 260,
+      subtasksExpanded: false,
+    });
+    const expanded = measureTimetableCardHeight(issue, metrics, {
+      fontSize: 14,
+      cardWidth: 260,
+      subtasksExpanded: true,
+    });
+    expect(collapsed).toBeGreaterThan(withoutSubtasks);
+    expect(expanded).toBeGreaterThan(collapsed);
+  });
+
+  it('adds deterministic extra height when hasUnrecordedBadge is true in standard mode', () => {
+    const issue = makeIssue(1);
+    const plain = measureTimetableCardHeight(issue, metrics, {
+      fontSize: 14,
+      cardWidth: 260,
+      hasUnrecordedBadge: false,
+    });
+    const badged = measureTimetableCardHeight(issue, metrics, {
+      fontSize: 14,
+      cardWidth: 260,
+      hasUnrecordedBadge: true,
+    });
+    expect(badged).toBe(plain + 20);
   });
 });

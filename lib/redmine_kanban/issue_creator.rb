@@ -186,6 +186,9 @@ module RedmineKanban
         apply_parent_defaults!(attributes, params, parent_issue)
       end
 
+      normalized_custom_fields = normalize_custom_field_values(params[:custom_field_values])
+      attributes['custom_field_values'] = normalized_custom_fields if normalized_custom_fields.any?
+
       issue.send(:safe_attributes=, attributes, @user)
 
       requested_parent_id = normalize_nullable_id(params[:parent_issue_id]) if param_key_provided?(params, 'parent_issue_id')
@@ -291,6 +294,18 @@ module RedmineKanban
       return nil if value.nil? || value.to_s.strip.empty?
 
       value.to_i.clamp(0, 100)
+    end
+
+    def normalize_custom_field_values(value)
+      raw = value.respond_to?(:to_unsafe_h) ? value.to_unsafe_h : value
+      return {} unless raw.is_a?(Hash)
+
+      raw.each_with_object({}) do |(key, entry), normalized|
+        string_key = key.to_s
+        next unless string_key.match?(/\A[1-9]\d*\z/)
+
+        normalized[string_key] = entry.is_a?(Array) ? entry.map(&:to_s) : entry.to_s
+      end
     end
 
     def issue_presenter(issue)

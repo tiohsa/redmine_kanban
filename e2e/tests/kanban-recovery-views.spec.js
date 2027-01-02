@@ -1,10 +1,8 @@
 const { test, expect } = require('@playwright/test');
+const { loginAs } = require('../helpers/kanban');
 
-async function login(page, baseURL) {
-  await page.goto(`${baseURL}/login`);
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill('admin1234');
-  await page.getByRole('button', { name: /login|sign in/i }).click();
+async function loginAndClearStorage(page, baseURL) {
+  await loginAs(page, baseURL);
   await page.evaluate(() => localStorage.clear());
 }
 async function labels(page) {
@@ -33,7 +31,7 @@ function incompleteMetadata(body) {
 // The dedicated recovery server can be selected via REDMINE_BASE_URL.
 test('first visit recovers from the server cap using project choices without raising the limit', async ({ page, baseURL }) => {
   test.skip(process.env.REDMINE_KANBAN_RECOVERY_TEST !== '1', 'Requires the dedicated server with entity cap 2');
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   const failed = page.waitForResponse(isSnapshot);
   await page.goto(`${baseURL}/projects/ecookbook/kanban`);
   const response = await failed;
@@ -61,7 +59,7 @@ test('first visit recovers from the server cap using project choices without rai
 
 test('tracker filter recovers from the server cap using metadata candidates', async ({ page, baseURL }) => {
   test.skip(process.env.REDMINE_KANBAN_RECOVERY_TEST !== '1', 'Requires the dedicated server with entity cap 2');
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   const metadataRequests = [];
   page.on('request', (request) => {
     if (/\/kanban\/metadata(?:\?|$)/.test(request.url())) metadataRequests.push(request.url());
@@ -97,7 +95,7 @@ test('tracker filter recovers from the server cap using metadata candidates', as
 
 test('project narrowing reloads filter candidates after metadata overflow', async ({ page, baseURL }) => {
   test.skip(process.env.REDMINE_KANBAN_RECOVERY_TEST !== '1', 'Requires the dedicated server with entity cap 2');
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   let metadataCalls = 0;
   const metadataProjectScopes = [];
   let initialMetadata;
@@ -219,7 +217,7 @@ test('project narrowing reloads filter candidates after metadata overflow', asyn
 });
 
 test('scoped candidate transport failure keeps core choices and the selected board available', async ({ page, baseURL }) => {
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   let baseMetadata;
   await page.route(/\/kanban\/metadata(?:\?|$)/, async (route) => {
     const url = new URL(route.request().url());
@@ -283,7 +281,7 @@ test('scoped candidate transport failure keeps core choices and the selected boa
 });
 
 test('obsolete scoped candidates are cancelled and refetched after returning to the base scope', async ({ page, baseURL }) => {
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   let baseMetadata;
   const metadataScopes = [];
   let obsoleteRequest;
@@ -413,7 +411,7 @@ test('obsolete scoped candidates are cancelled and refetched after returning to 
 });
 
 test('scoped candidate 403 blocks board access', async ({ page, baseURL }) => {
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   let baseMetadata;
   let scopedMetadataRequests = 0;
   let markRetryStarted;
@@ -465,7 +463,7 @@ test('scoped candidate 403 blocks board access', async ({ page, baseURL }) => {
 });
 
 test('complete broad candidate catalog does not refetch metadata when project changes', async ({ page, baseURL }) => {
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   const scopedMetadataRequests = [];
   page.on('request', (request) => {
     if (isMetadata(request) && new URL(request.url()).searchParams.has('project_ids[]')) scopedMetadataRequests.push(request.url());
@@ -488,7 +486,7 @@ test('complete broad candidate catalog does not refetch metadata when project ch
 
 test('subject filter recovers a large initial scope as a complete snapshot', async ({ page, baseURL }) => {
   test.skip(process.env.REDMINE_KANBAN_RECOVERY_TEST !== '1', 'Requires the dedicated server with entity cap 2');
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   const failed = page.waitForResponse(isSnapshot);
   await page.goto(`${baseURL}/projects/ecookbook/kanban`);
   const initial = await failed;
@@ -531,7 +529,7 @@ test('subject filter recovers a large initial scope as a complete snapshot', asy
 
 test('a narrow saved view recovers a fresh failed snapshot and retains its saved source', async ({ page, baseURL }) => {
   test.skip(process.env.REDMINE_KANBAN_RECOVERY_TEST !== '1', 'Requires the dedicated server with entity cap 2');
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   const metadata = await (await page.request.get(`${baseURL}/projects/ecookbook/kanban/metadata`)).json();
   const target = metadata.viewable_projects.find((p) => p.name === 'Kanban Native E2E');
   const failed = page.waitForResponse(isSnapshot);
@@ -563,7 +561,7 @@ test('a narrow saved view recovers a fresh failed snapshot and retains its saved
 });
 
 test('an unavailable hidden status is explicitly removed from current conditions before a complete snapshot loads', async ({ page, baseURL }) => {
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   await page.goto(`${baseURL}/projects/kanban-native/kanban`);
   const l = await labels(page);
   const userId = Number(await page.locator('#redmine-kanban-root').getAttribute('data-current-user-id'));
@@ -596,7 +594,7 @@ test('an unavailable hidden status is explicitly removed from current conditions
 });
 
 test('toolbar keyboard activation, focus return, outside click and saved view operations', async ({ page, baseURL }) => {
-  await login(page, baseURL);
+  await loginAndClearStorage(page, baseURL);
   await page.goto(`${baseURL}/projects/kanban-native/kanban`);
   const l = await labels(page);
   const toolbar = page.locator('.rk-toolbar');

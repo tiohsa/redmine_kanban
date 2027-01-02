@@ -1,11 +1,5 @@
 const { test, expect } = require('@playwright/test');
-
-async function adminLogin(page, baseURL) {
-  await page.goto(`${baseURL}/login`);
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill('admin1234');
-  await page.getByRole('button', { name: /login|sign in/i }).click();
-}
+const { loginAs } = require('../helpers/kanban');
 
 async function getSnapshot(page, baseURL, limit) {
   const response = await page.request.get(
@@ -23,7 +17,7 @@ async function getFilteredSnapshot(page, baseURL, limit, query) {
 
 test('actual DB high-fan-out fixture enforces admission and resource bounds', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
 
   const baseline = await getSnapshot(page, redmineBase, 5000);
   expect(baseline.response.ok()).toBeTruthy();

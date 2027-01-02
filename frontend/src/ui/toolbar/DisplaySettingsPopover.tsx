@@ -54,6 +54,7 @@ export function DisplaySettingsPopover({
   onChangeFontSize,
   issueDialogSize = DEFAULT_ISSUE_DIALOG_SIZE,
   onChangeIssueDialogSize = () => {},
+  onOpenTimetableSettings,
 }: {
   labels: Record<string, string>;
   colorTheme?: KanbanColorTheme;
@@ -80,6 +81,7 @@ export function DisplaySettingsPopover({
   onChangeFontSize: (size: number) => void;
   issueDialogSize?: IssueDialogSizeSettings;
   onChangeIssueDialogSize?: (settings: IssueDialogSizeSettings) => void;
+  onOpenTimetableSettings?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const { triggerRef, menuRef, menuId } = useDropdownDismiss(open, () => setOpen(false));
@@ -151,6 +153,21 @@ export function DisplaySettingsPopover({
             <SettingsToggle label={labels.issue_dialog_fullscreen} checked={issueDialogSize.fullScreen} onChange={() => onChangeIssueDialogSize({ ...issueDialogSize, fullScreen: !issueDialogSize.fullScreen })} />
             <button type="button" className="rk-settings-row" onClick={() => onChangeIssueDialogSize({ ...DEFAULT_ISSUE_DIALOG_SIZE })}>{labels.issue_dialog_reset}</button>
           </div>
+          {onOpenTimetableSettings ? (
+            <div className="rk-settings-section-divider">
+              <button
+                type="button"
+                className="rk-settings-row"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenTimetableSettings();
+                }}
+              >
+                <span>{labels.timetable_settings_title ?? "Today's Execution & Interruption Settings"}</span>
+                <span className="rk-icon" aria-hidden="true">chevron_right</span>
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

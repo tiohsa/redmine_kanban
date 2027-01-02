@@ -1,12 +1,5 @@
 const { test, expect } = require('@playwright/test');
-
-async function adminLogin(page, baseURL) {
-  await page.goto(`${baseURL}/login`);
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill(process.env.REDMINE_PASSWORD || 'admin1234');
-  await page.getByRole('button', { name: /login|sign in/i }).click();
-  await page.waitForURL(url => !url.pathname.endsWith('/login'));
-}
+const { loginAs } = require('../helpers/kanban');
 
 async function prepareBoard(page, redmineBase) {
   const boardUrl = `${redmineBase}/projects/ecookbook/kanban`;
@@ -43,7 +36,7 @@ async function seedSession(page, key, issue, userId, state = 'running') {
 
 test('Worktime running and pending surfaces keep the complete operation flow', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   const { boardUrl, data, issue, sessionKey } = await prepareBoard(page, redmineBase);
   await seedSession(page, sessionKey, issue, data.meta.current_user_id);
   await page.reload();
@@ -72,7 +65,7 @@ test('Worktime running and pending surfaces keep the complete operation flow', a
 
 test('simultaneous stops across tabs create only one recording owner', async ({ page, context, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   const { boardUrl, data, issue, sessionKey } = await prepareBoard(page, redmineBase);
   await seedSession(page, sessionKey, issue, data.meta.current_user_id);
   const pageB = await context.newPage();
@@ -90,7 +83,7 @@ test('simultaneous stops across tabs create only one recording owner', async ({ 
 
 test('simultaneous pending record requests open only the owner tab form', async ({ page, context, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   const { boardUrl, data, issue, sessionKey } = await prepareBoard(page, redmineBase);
   await seedSession(page, sessionKey, issue, data.meta.current_user_id, 'stopped_pending_record');
   const pageB = await context.newPage();
@@ -113,7 +106,7 @@ test('simultaneous pending record requests open only the owner tab form', async 
 test('successful Worktime registration clears TimerSession without nesting Kanban', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
   const boardUrl = `${redmineBase}/projects/ecookbook/kanban`;
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   await page.goto(boardUrl);
   await expect(page.locator('.rk-canvas-board')).toBeVisible();
 
@@ -178,7 +171,7 @@ test('successful Worktime registration clears TimerSession without nesting Kanba
 
 test('validation retry preserves the recording attempt until corrected hours are saved', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   const { sessionKey, issue, data } = await prepareBoard(page, redmineBase);
   await seedSession(page, sessionKey, issue, data.meta.current_user_id, 'stopped_pending_record');
   await page.reload();
@@ -211,7 +204,7 @@ test('validation retry preserves the recording attempt until corrected hours are
 
 test('retries local timer sync without posting a duplicate time entry', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   const { sessionKey, issue, data } = await prepareBoard(page, redmineBase);
   await seedSession(page, sessionKey, issue, data.meta.current_user_id, 'stopped_pending_record');
   await page.reload();
@@ -245,7 +238,7 @@ test('retries local timer sync without posting a duplicate time entry', async ({
 
 test('confirmed recovery prevents the old tab from submitting its native form', async ({ page, context, baseURL }) => {
   const root = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, root);
+  await loginAs(page, root);
   const { boardUrl, data, issue, sessionKey } = await prepareBoard(page, root);
   await seedSession(page, sessionKey, issue, data.meta.current_user_id, 'stopped_pending_record');
   const pageB = await context.newPage();
@@ -277,7 +270,7 @@ test('confirmed recovery prevents the old tab from submitting its native form', 
 for (const subject of ['Kanban E2E nested child', 'Kanban E2E grandchild']) {
   test(`nested Worktime keeps the target issue through Stop and Time Entry: ${subject}`, async ({ page, baseURL }) => {
     const redmineBase = baseURL || 'http://127.0.0.1:3002';
-    await adminLogin(page, redmineBase);
+    await loginAs(page, redmineBase);
     const { data, sessionKey } = await prepareBoard(page, redmineBase);
     const issue = data.entities.find(candidate => candidate.subject === subject);
     expect(issue, 'Run e2e/setup_redmine.rb to prepare the nested fixtures').toBeTruthy();
@@ -295,7 +288,7 @@ for (const subject of ['Kanban E2E nested child', 'Kanban E2E grandchild']) {
 
 test('an unexpected error response keeps the recording unknown and prevents resubmission', async ({ page, baseURL }) => {
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   const { issue, data, sessionKey } = await prepareBoard(page, redmineBase);
   await seedSession(page, sessionKey, issue, data.meta.current_user_id, 'stopped_pending_record');
   await page.reload();

@@ -10,8 +10,10 @@ module.exports = defineConfig({
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
+  globalSetup: require.resolve('./global-setup'),
   use: {
     baseURL: process.env.REDMINE_BASE_URL || 'http://127.0.0.1:3002',
+    navigationTimeout: 15_000,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',

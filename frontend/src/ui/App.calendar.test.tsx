@@ -39,7 +39,7 @@ vi.mock('./useKanbanActions', () => ({
     updateIssueMutation: { mutateAsync },
     createIssueMutation: { mutateAsync: vi.fn() },
     dismissDeleteNotice: vi.fn(), handleUndo: vi.fn(), requestDelete: vi.fn(),
-    moveIssue: vi.fn(), toggleSubtask: vi.fn(),
+    moveIssue: vi.fn(), moveIssueAsync: vi.fn(), toggleSubtask: vi.fn(),
   }),
 }));
 

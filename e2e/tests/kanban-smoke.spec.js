@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { loginAs } = require('../helpers/kanban');
 
 const RESOURCE_TYPES_TO_CHECK = new Set([
   'document',
@@ -9,22 +10,6 @@ const RESOURCE_TYPES_TO_CHECK = new Set([
   'font',
   'image',
 ]);
-
-async function adminLogin(page, baseURL) {
-  const password = 'admin1234';
-
-  await page.goto(`${baseURL}/login`);
-  await page.locator('#username').fill('admin');
-  await page.locator('#password').fill(password);
-  await page.getByRole('button', { name: /login|sign in/i }).click();
-
-  const passwordChangeField = page.locator('#new_password');
-  if (await passwordChangeField.isVisible().catch(() => false)) {
-    await passwordChangeField.fill(password);
-    await page.locator('#new_password_confirmation').fill(password);
-    await page.getByRole('button', { name: /apply|save/i }).click();
-  }
-}
 
 function normalizeSnapshot(payload) {
   const byId = new Map(payload.entities.map((entity) => [entity.id, entity]));
@@ -68,7 +53,7 @@ test('kanban page loads without request errors and without Loading text', async 
     requestErrors.push(`http ${status}: ${request.method()} ${response.url()} [${request.resourceType()}]`);
   });
 
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
 
   const boardDataResponsePromise = page.waitForResponse((response) => {
     if (!response.url().includes(kanbanDataPath)) return false;
@@ -102,7 +87,7 @@ test('nested leaf can close and reopen while server column counts return to base
   const redmineBase = baseURL || 'http://127.0.0.1:3002';
   const dataUrl = `${redmineBase}/projects/ecookbook/kanban/data`;
 
-  await adminLogin(page, redmineBase);
+  await loginAs(page, redmineBase);
   await page.goto(`${redmineBase}/projects/ecookbook/kanban`);
 
   const getBoard = async () => normalizeSnapshot(await page.evaluate(async (url) => {

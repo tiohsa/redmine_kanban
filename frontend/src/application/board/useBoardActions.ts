@@ -26,6 +26,7 @@ export type BoardActionArgs = {
   setNotice: (value: string | null) => void;
   setError: (value: string | null) => void;
   onOpenTimeEntry: (issueId: number) => void;
+  onIssuesDeleted?: (issueIds: readonly number[]) => void;
 };
 
 type DeleteResponse = {
@@ -51,6 +52,7 @@ export function useBoardActions({
   setNotice,
   setError,
   onOpenTimeEntry,
+  onIssuesDeleted,
 }: BoardActionArgs) {
   const queryClient = useQueryClient();
   const snapshotReady = useCallback(() => getBoardFreshnessAuthority(queryClient, boardQueryKey).snapshotRefreshState === 'ready', [queryClient, boardQueryKey]);
@@ -74,6 +76,7 @@ export function useBoardActions({
   });
   const busyIssueIdsRef = useRef<Set<number>>(new Set());
   const busyMutationCountsRef = useRef(new Map<number, number>());
+  const suppressedCloseMoveCountsRef = useRef(new Map<number, number>());
   const deletingIssueIdsRef = useRef(new Set<number>());
   const bulkInFlightRef = useRef(new Map<string, Promise<{
     ok: boolean;
@@ -162,14 +165,17 @@ export function useBoardActions({
     },
     applyServer: applyIssueMutationResponse,
     onError: (error, payload) => {
-      setError(resolveMutationError(error, data?.labels, data?.labels.move_failed));
+      if (!payload.suppressError) {
+        setError(resolveMutationError(error, data?.labels, data?.labels.move_failed));
+      }
       if (isWorkflowTransitionError(error) || isConflictError(error)) void reconcileIssueIds([payload.issueId]);
     },
     onSuccess: (result) => {
       if (result.warning) setNotice(result.warning);
       reconcileMutationResult(result, { responseHandled: true });
       const issue = result.issue;
-      if (timeEntryOnClose && !isWorkTimerIssue(issue?.id ?? 0) && issue && data?.columns.find((column) => column.id === issue.status_id)?.is_closed) {
+      const closeSuppressed = (suppressedCloseMoveCountsRef.current.get(issue?.id ?? 0) ?? 0) > 0;
+      if (!closeSuppressed && timeEntryOnClose && !isWorkTimerIssue(issue?.id ?? 0) && issue && data?.columns.find((column) => column.id === issue.status_id)?.is_closed) {
         if (issue.can_log_time) {
           onOpenTimeEntry(issue.id);
         } else {
@@ -279,6 +285,8 @@ export function useBoardActions({
         return;
       }
       deleted = true;
+      const deletedIds = Array.from(new Set([issueId, ...(response.deleted_issue_ids ?? [])]));
+      onIssuesDeleted?.(deletedIds);
       if (!mutationContext.token || !mutationContext.authority.isMutationDeferred(mutationContext.token)) reconcileMutationResult(response);
       setPendingDeleteIssue(undoIssue);
       // Deletion succeeded. A failed refetch is a board-loading problem, not a deletion failure;
@@ -294,7 +302,7 @@ export function useBoardActions({
       endIssueMutation(issueId);
       endBoardMutation(mutationContext);
     }
-  }, [beginBoardMutation, beginIssueMutation, data, endBoardMutation, endIssueMutation, reconcileMutationResult, scopedUrl, setError, snapshotReady]);
+  }, [beginBoardMutation, beginIssueMutation, data, endBoardMutation, endIssueMutation, onIssuesDeleted, reconcileMutationResult, scopedUrl, setError, snapshotReady]);
 
   const moveIssue = useCallback((issueId: number, statusId: number, assignedToId?: number | null, priorityId?: number | null) => {
     if (!data || !snapshotReady() || isIssueBusy(issueId)) return false;
@@ -309,6 +317,50 @@ export function useBoardActions({
     setIssueBusy(issueId, true);
     moveIssueMutation.mutate({ issueId, statusId, assignedToId, priorityId, lockVersion: resolved.lockVersion });
     return true;
+  }, [data, isIssueBusy, moveIssueMutation, setError, setIssueBusy, setNotice, snapshotReady]);
+
+  const moveIssueAsync = useCallback(async (
+    issueId: number,
+    statusId: number,
+    options: {
+      assignedToId?: number | null;
+      priorityId?: number | null;
+      suppressError?: boolean;
+      suppressTimeEntryOnClose?: boolean;
+    } = {},
+  ): Promise<boolean> => {
+    if (!data || !snapshotReady() || isIssueBusy(issueId)) return false;
+    const resolved = resolveBoardIssue(data, issueId);
+    if (!resolved) return false;
+    if (resolved.lockVersion === null) {
+      if (!options.suppressError) setError(data.labels.update_failed);
+      return false;
+    }
+
+    setNotice(null);
+    setIssueBusy(issueId, true);
+    if (options.suppressTimeEntryOnClose) {
+      suppressedCloseMoveCountsRef.current.set(issueId, (suppressedCloseMoveCountsRef.current.get(issueId) ?? 0) + 1);
+    }
+    try {
+      await moveIssueMutation.mutateAsync({
+        issueId,
+        statusId,
+        assignedToId: options.assignedToId,
+        priorityId: options.priorityId,
+        lockVersion: resolved.lockVersion,
+        suppressError: options.suppressError,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (options.suppressTimeEntryOnClose) {
+        const next = (suppressedCloseMoveCountsRef.current.get(issueId) ?? 1) - 1;
+        if (next > 0) suppressedCloseMoveCountsRef.current.set(issueId, next);
+        else suppressedCloseMoveCountsRef.current.delete(issueId);
+      }
+    }
   }, [data, isIssueBusy, moveIssueMutation, setError, setIssueBusy, setNotice, snapshotReady]);
 
   const toggleSubtask = useCallback((subtaskId: number, currentClosed: boolean) => {
@@ -393,6 +445,7 @@ export function useBoardActions({
     setPendingDeleteIssue,
     isRestoring,
     moveIssue,
+    moveIssueAsync,
     toggleSubtask,
     requestDelete,
     dismissDeleteNotice,

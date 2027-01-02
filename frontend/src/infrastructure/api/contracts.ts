@@ -44,6 +44,7 @@ export type MovePayload = {
   assignedToId?: number | null;
   priorityId?: number | null;
   lockVersion: number | null;
+  suppressError?: boolean;
 };
 
 export type UpdatePayload = {

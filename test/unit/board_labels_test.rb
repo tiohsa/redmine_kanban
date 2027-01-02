@@ -39,6 +39,10 @@ class RedmineKanbanBoardLabelsTest < ActiveSupport::TestCase
     assert_equal 'ダーク', japanese[:color_theme_dark]
     assert_equal 'Show all subtasks when parent matches assignee', english[:show_all_subtasks_on_parent_assignee]
     assert_equal '親が担当者に一致したら子をすべて表示', japanese[:show_all_subtasks_on_parent_assignee]
+    assert_equal 'Morning triage & comms', english[:timetable_band_default_morning_triage]
+    assert_equal '朝トリアージ・連絡枠', japanese[:timetable_band_default_morning_triage]
+    assert_equal 'Lunch break', english[:timetable_band_default_lunch_break]
+    assert_equal '昼休憩', japanese[:timetable_band_default_lunch_break]
     assert_equal english, I18n.with_locale(:en) { build_labels }
   end
 

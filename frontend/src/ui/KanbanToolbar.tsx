@@ -54,6 +54,8 @@ type ToolbarProps = {
   viewableProjectsEnabled: boolean;
   onToggleViewableProjects: () => void;
   onOpenHelp: () => void;
+  onOpenTimetable?: () => void;
+  onOpenTimetableSettings?: () => void;
 };
 
 export function KanbanToolbar({
@@ -98,6 +100,8 @@ export function KanbanToolbar({
   viewableProjectsEnabled,
   onToggleViewableProjects,
   onOpenHelp,
+  onOpenTimetable,
+  onOpenTimetableSettings,
 }: ToolbarProps) {
   const labels = data.labels;
   const filterOptions = filterOptionsState.state === 'complete' ? filterOptionsState.options : null;
@@ -297,6 +301,18 @@ export function KanbanToolbar({
       <div className="rk-toolbar-spacer" />
 
       <div className="rk-toolbar-group">
+        {onOpenTimetable ? (
+          <button
+            type="button"
+            className="rk-btn rk-btn-labeled"
+            onClick={onOpenTimetable}
+            aria-label={labels.timetable_exec_open ?? "Today's Execution"}
+            title={labels.timetable_exec_open ?? "Today's Execution"}
+          >
+            <span className="rk-icon" aria-hidden="true">view_agenda</span>
+            <span className="rk-btn-label">{labels.timetable_exec_open ?? "Today's Execution"}</span>
+          </button>
+        ) : null}
         <DisplaySettingsPopover
           labels={labels}
           colorTheme={colorTheme}
@@ -323,6 +339,7 @@ export function KanbanToolbar({
           onChangeFontSize={onChangeFontSize}
           issueDialogSize={issueDialogSize}
           onChangeIssueDialogSize={onChangeIssueDialogSize}
+          onOpenTimetableSettings={onOpenTimetableSettings}
         />
 
         <button type="button" className={`rk-btn ${fullWindow ? 'rk-btn-toggle-active' : ''}`} onClick={onToggleFullWindow} aria-label={fullWindow ? labels.normal_view : labels.fullscreen_view} title={fullWindow ? labels.normal_view : labels.fullscreen_view}>

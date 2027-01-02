@@ -380,6 +380,47 @@ export function drawCells(
   ctx.restore();
 }
 
+export function drawKanbanCard(
+  ctx: CanvasRenderingContext2D,
+  rect: Rect,
+  issue: Issue,
+  data: BoardData,
+  trackerCatalog: TrackerCatalog,
+  theme: CanvasTheme,
+  canMove: boolean,
+  labels: Record<string, string>,
+  metrics: ReturnType<typeof getMetrics>,
+  fontSize: number,
+  rectMap?: RectMap,
+  hover?: { kind: 'card_subject' | 'subtask_subject'; id: string } | null,
+  isUpdating?: boolean,
+  hoveredCardIssueId?: number | null,
+  hoveredSubtaskKey?: string | null,
+  timerSession?: { sessionId?: string; issueId: number | string; state: 'running' | 'expired' | 'stopped_pending_record' } | null,
+  cardDisplayMode: CardDisplayMode = 'standard',
+): void {
+  if (rect.width <= 0 || rect.height <= 0) return;
+  drawCard(
+    ctx,
+    rect,
+    issue,
+    data,
+    trackerCatalog,
+    theme,
+    canMove,
+    labels,
+    metrics,
+    fontSize,
+    rectMap,
+    hover,
+    isUpdating,
+    hoveredCardIssueId,
+    hoveredSubtaskKey,
+    timerSession,
+    cardDisplayMode,
+  );
+}
+
 function drawCard(
 	ctx: CanvasRenderingContext2D,
 	rect: Rect,
@@ -1280,7 +1321,7 @@ export function drawDragOverlay(
   ctx.restore();
 }
 
-function getCardColor(trackerId: number | null | undefined, theme: CanvasTheme): string {
+export function getCardColor(trackerId: number | null | undefined, theme: CanvasTheme): string {
   const normalizedTrackerId = normalizeTrackerId(trackerId);
   if (normalizedTrackerId === null) return theme.borderStrong;
   const index = normalizedTrackerId % theme.noteColors.length;
@@ -1437,7 +1478,7 @@ export function readTheme(container: HTMLDivElement | null, colorTheme?: KanbanC
   };
 }
 
-function calculateDueDateState(dateStr: string): 'overdue' | 'near' | 'normal' {
+export function calculateDueDateState(dateStr: string): 'overdue' | 'near' | 'normal' {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const due = new Date(dateStr);
@@ -1538,3 +1579,16 @@ function drawBadge(
 
   return totalWidth;
 }
+
+export {
+  drawCurrentTimeLine,
+  drawTimetableCard,
+  drawTimetableSlotCard,
+  resolveTimetableVisualPalette,
+  type TimetableCardDrawOptions,
+  type TimetableCardHitRects,
+  type TimetableCardTimerMode,
+  type TimetableSlotCardHitRects,
+  type TimetableSlotCardOptions,
+  type TimetableVisualPalette,
+} from './TimetableCardDrawing';
