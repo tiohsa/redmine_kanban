@@ -29,6 +29,7 @@ import {
   needsRolloverConfirmation,
   parseAutoShiftOnHeavyInterrupt,
   parseMaxTimelineDays,
+  parseShowAllDayCalendarEvents,
   parseTimetableDailyState,
   parseTimetableSettings,
   parseSnapMinutes,
@@ -48,6 +49,7 @@ import {
   resizeSlotOnDate,
   resolveAutoShiftOnHeavyInterrupt,
   resolveDefaultSlotDurationMinutes,
+  resolveShowAllDayCalendarEvents,
   resolveDefaultTargetStatusIds,
   resolveDisplayTimelineDays,
   resolveEffectiveFixedBands,
@@ -1368,6 +1370,29 @@ describe('multi-day timeline settings, columns, and slotsByDate', () => {
         startMinutes: 600,
         durationMinutes: 30,
       });
+    });
+  });
+
+  describe('showAllDayCalendarEvents setting', () => {
+    it('defaults to true when omitted or invalid and preserves explicit boolean values', () => {
+      expect(parseShowAllDayCalendarEvents(undefined)).toBeUndefined();
+      expect(parseShowAllDayCalendarEvents('false')).toBeUndefined();
+      expect(parseShowAllDayCalendarEvents(false)).toBe(false);
+      expect(resolveShowAllDayCalendarEvents(undefined)).toBe(true);
+      expect(resolveShowAllDayCalendarEvents(false)).toBe(false);
+
+      const parsedDefault = parseTimetableSettings(
+        JSON.stringify({ version: 1, updatedAt: 1, targetStatusIds: [1], showAllDayCalendarEvents: 'invalid' }),
+        statuses,
+      );
+      expect(parsedDefault.showAllDayCalendarEvents).toBeUndefined();
+      expect(resolveShowAllDayCalendarEvents(parsedDefault.showAllDayCalendarEvents)).toBe(true);
+
+      const parsedOff = parseTimetableSettings(
+        JSON.stringify({ version: 1, updatedAt: 2, targetStatusIds: [1], showAllDayCalendarEvents: false }),
+        statuses,
+      );
+      expect(parsedOff.showAllDayCalendarEvents).toBe(false);
     });
   });
 });

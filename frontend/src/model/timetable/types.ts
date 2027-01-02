@@ -58,6 +58,7 @@ export type TimetableSettings = {
   snapMinutes?: TimetableSnapMinutes;
   defaultSlotDurationMinutes?: TimetableDefaultSlotDurationMinutes;
   autoShiftOnHeavyInterrupt?: boolean;
+  showAllDayCalendarEvents?: boolean;
   timelineStartMinutes?: number;
   timelineEndMinutes?: number;
   maxTimelineDays?: TimetableMaxDays;

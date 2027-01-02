@@ -27,6 +27,7 @@ export const DEFAULT_DISPLAY_TIMELINE_DAYS: TimetableMaxDays = 1;
 export const DEFAULT_VISIBLE_WEEKDAYS: readonly TimetableWeekday[] = [0, 1, 2, 3, 4, 5, 6];
 export const TIMELINE_WEEKDAY_DISPLAY_ORDER: readonly TimetableWeekday[] = [1, 2, 3, 4, 5, 6, 0];
 export const DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT = true;
+export const DEFAULT_SHOW_ALL_DAY_CALENDAR_EVENTS = true;
 export const MIN_SLOT_DURATION_MINUTES = 15;
 export const RECOMMENDED_MAX_SLOT_DURATION_MINUTES = 90;
 export const MIN_TARGET_STATUSES = 1;

@@ -403,6 +403,8 @@ ja:
     label_timetable_calendar_error_invalid_extension: ".ics 形式のファイルを選択してください"
     label_timetable_calendar_error_file_too_large: "ファイルサイズが大きすぎます（上限 5MB）。期間を絞って書き出してください"
     label_timetable_calendar_error_parse_failed: "予定ファイルの読み込みに失敗しました"
+    label_timetable_settings_show_all_day_events: "終日予定をタイムライン上端に表示"
+    label_timetable_calendar_all_day_label: "終日"
     label_timetable_timer_stop: "停止"
     label_timetable_timer_complete: "完了"
     label_timetable_timer_start: "集中タイマー開始"

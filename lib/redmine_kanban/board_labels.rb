@@ -374,6 +374,8 @@ module RedmineKanban
       timetable_calendar_error_invalid_extension: "redmine_kanban.label_timetable_calendar_error_invalid_extension",
       timetable_calendar_error_file_too_large: "redmine_kanban.label_timetable_calendar_error_file_too_large",
       timetable_calendar_error_parse_failed: "redmine_kanban.label_timetable_calendar_error_parse_failed",
+      timetable_settings_show_all_day_events: "redmine_kanban.label_timetable_settings_show_all_day_events",
+      timetable_calendar_all_day_label: "redmine_kanban.label_timetable_calendar_all_day_label",
       timetable_timer_stop: "redmine_kanban.label_timetable_timer_stop",
       timetable_timer_complete: "redmine_kanban.label_timetable_timer_complete",
       timetable_timer_start: "redmine_kanban.label_timetable_timer_start",

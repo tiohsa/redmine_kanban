@@ -18,6 +18,7 @@ import {
   resolveLastScheduledPastDate,
   resolveMaxTimelineDays,
   resolveOrderedTargetStatusIds,
+  resolveShowAllDayCalendarEvents,
   resolveSnapMinutes,
   resolveTimelineRange,
   shiftIsoDate,
@@ -256,6 +257,21 @@ export function TimetableExecutionView({
     }
     return total;
   }, [calendarEventsByDate, visibleCalendarDates]);
+  const showAllDayCalendarEvents = resolveShowAllDayCalendarEvents(settings.showAllDayCalendarEvents);
+  const allDayCalendarItems = useMemo(() => {
+    if (!showAllDayCalendarEvents || !calendarEventsByDate) return [];
+    const items: Array<{ date: string; id: string; title: string }> = [];
+    for (const date of visibleCalendarDates) {
+      const events = calendarEventsByDate[date];
+      if (!events) continue;
+      for (const event of events) {
+        if (event.isAllDay) {
+          items.push({ date, id: event.id, title: event.title });
+        }
+      }
+    }
+    return items;
+  }, [calendarEventsByDate, showAllDayCalendarEvents, visibleCalendarDates]);
 
   const handleCalendarFileSelected = useCallback(async (file: File) => {
     if (!onImportCalendarFile) return;
@@ -948,6 +964,34 @@ export function TimetableExecutionView({
             data-testid="timetable-calendar-drop-overlay"
           >
             <span>{labels.timetable_calendar_drop_hint ?? 'Drop a .ics file here to import schedule'}</span>
+          </div>
+        ) : null}
+        {allDayCalendarItems.length > 0 ? (
+          <div
+            className="rk-timetable-all-day-strip"
+            data-testid="timetable-all-day-strip"
+            role="region"
+            aria-label={labels.timetable_calendar_all_day_label ?? 'All-day'}
+          >
+            <span className="rk-timetable-all-day-label">
+              {labels.timetable_calendar_all_day_label ?? 'All-day'}
+            </span>
+            <div className="rk-timetable-all-day-chips">
+              {allDayCalendarItems.map((item) => {
+                const isMultiDay = visibleCalendarDates.length > 1;
+                const datePrefix = isMultiDay ? `${item.date.slice(5).replace('-', '/')} ` : '';
+                return (
+                  <span
+                    key={`${item.date}:${item.id}`}
+                    className="rk-timetable-all-day-chip"
+                    data-testid="timetable-all-day-chip"
+                    title={`${datePrefix}${item.title}`}
+                  >
+                    {`${datePrefix}${item.title}`}
+                  </span>
+                );
+              })}
+            </div>
           </div>
         ) : null}
         <TimetableCanvasBoard

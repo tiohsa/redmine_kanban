@@ -1,5 +1,6 @@
 import {
   DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT,
+  DEFAULT_SHOW_ALL_DAY_CALENDAR_EVENTS,
   DEFAULT_DISPLAY_TIMELINE_DAYS,
   DEFAULT_LEFT_PANE_WIDTH_DOUBLE,
   DEFAULT_LEFT_PANE_WIDTH_SINGLE,
@@ -129,6 +130,14 @@ export function parseAutoShiftOnHeavyInterrupt(value: unknown): boolean | undefi
 
 export function resolveAutoShiftOnHeavyInterrupt(value: boolean | undefined): boolean {
   return parseAutoShiftOnHeavyInterrupt(value) ?? DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT;
+}
+
+export function parseShowAllDayCalendarEvents(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+export function resolveShowAllDayCalendarEvents(value: boolean | undefined): boolean {
+  return parseShowAllDayCalendarEvents(value) ?? DEFAULT_SHOW_ALL_DAY_CALENDAR_EVENTS;
 }
 
 export function parseMaxTimelineDays(value: unknown): TimetableMaxDays | undefined {
@@ -1226,6 +1235,7 @@ export function parseTimetableSettings(
   const snapMinutes = parseSnapMinutes(parsed.snapMinutes);
   const defaultSlotDurationMinutes = parseDefaultSlotDurationMinutes(parsed.defaultSlotDurationMinutes);
   const autoShiftOnHeavyInterrupt = parseAutoShiftOnHeavyInterrupt(parsed.autoShiftOnHeavyInterrupt);
+  const showAllDayCalendarEvents = parseShowAllDayCalendarEvents(parsed.showAllDayCalendarEvents);
   const maxTimelineDays = parseMaxTimelineDays(parsed.maxTimelineDays);
   const displayTimelineDays = parseMaxTimelineDays(parsed.displayTimelineDays);
   const visibleWeekdays = parseVisibleWeekdays(parsed.visibleWeekdays);
@@ -1242,6 +1252,7 @@ export function parseTimetableSettings(
     ...(snapMinutes !== undefined ? { snapMinutes } : {}),
     ...(defaultSlotDurationMinutes !== undefined ? { defaultSlotDurationMinutes } : {}),
     ...(autoShiftOnHeavyInterrupt !== undefined ? { autoShiftOnHeavyInterrupt } : {}),
+    ...(showAllDayCalendarEvents !== undefined ? { showAllDayCalendarEvents } : {}),
     ...(timelineRange
       ? { timelineStartMinutes: timelineRange.startMinutes, timelineEndMinutes: timelineRange.endMinutes }
       : {}),

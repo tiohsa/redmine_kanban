@@ -23,6 +23,7 @@ const LABELS: Record<string, string> = {
   timetable_calendar_error_invalid_extension: '.ics 形式のファイルを選択してください',
   timetable_calendar_error_file_too_large: 'ファイルサイズが大きすぎます（上限 5MB）。期間を絞って書き出してください',
   timetable_calendar_error_parse_failed: '予定ファイルの読み込みに失敗しました',
+  timetable_calendar_all_day_label: '終日',
 };
 
 const TODAY = '2027-01-02';
@@ -88,10 +89,11 @@ const OVERLAPPING_ICS = [
   'END:VCALENDAR',
 ].join('\r\n');
 
-function Harness() {
+function Harness({ showAllDayCalendarEvents }: { showAllDayCalendarEvents?: boolean } = {}) {
   const settings = {
     ...createDefaultTimetableSettings([{ id: 1, name: 'To Do', isClosed: false }], 1000),
     targetStatusIds: [1],
+    ...(showAllDayCalendarEvents !== undefined ? { showAllDayCalendarEvents } : {}),
   };
   const daily = useTimetableDailyState({
     dataUrl: '/kanban/data',
@@ -200,5 +202,47 @@ describe('TimetableCalendarEvents UI', () => {
       expect(screen.getByTestId('timetable-calendar-toast').textContent).toBe('.ics 形式のファイルを選択してください×');
     });
     expect(screen.getByTestId('timetable-calendar-import-badge').textContent).toBe('2');
+  });
+
+  it('renders all-day events as a top chip strip by default and hides the strip when disabled', async () => {
+    const allDayIcs = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Test//Test//EN',
+      'BEGIN:VEVENT',
+      'UID:allday-1',
+      'DTSTART;VALUE=DATE:20270102',
+      'DTEND;VALUE=DATE:20270103',
+      'SUMMARY:Company Offsite',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:timed-1',
+      'DTSTART:20270102T010000Z',
+      'DTEND:20270102T020000Z',
+      'SUMMARY:Timed Sync',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const { unmount } = render(<Harness />);
+    fireEvent.change(screen.getByTestId('timetable-calendar-file-input'), {
+      target: { files: [new File([allDayIcs], 'allday.ics', { type: 'text/calendar' })] },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('timetable-all-day-strip').textContent).toBe('終日Company Offsite');
+    });
+    expect(screen.getByTestId('timetable-all-day-chip').getAttribute('title')).toBe('Company Offsite');
+    expect(screen.queryByTestId('timetable-calendar-event-2027-01-02-allday-1_2027-01-02')).toBeNull();
+    expect(screen.getByTestId('timetable-calendar-event-2027-01-02-timed-1_2027-01-02T01:00:00.000Z').textContent).toBe(
+      '10:00–11:00 Timed Sync',
+    );
+    unmount();
+
+    render(<Harness showAllDayCalendarEvents={false} />);
+    expect(screen.queryByTestId('timetable-all-day-strip')).toBeNull();
+    expect(screen.getByTestId('timetable-calendar-event-2027-01-02-timed-1_2027-01-02T01:00:00.000Z').textContent).toBe(
+      '10:00–11:00 Timed Sync',
+    );
   });
 });

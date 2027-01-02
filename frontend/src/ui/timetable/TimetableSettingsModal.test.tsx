@@ -405,6 +405,26 @@ describe('TimetableSettingsModal', () => {
     remount.unmount();
   });
 
+  it('configures and persists showAllDayCalendarEvents setting defaulting to true', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const checkbox = screen.getByTestId('timetable-settings-show-all-day-events') as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.showAllDayCalendarEvents).toBe(false);
+    view.unmount();
+
+    const remount = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+    expect((screen.getByTestId('timetable-settings-show-all-day-events') as HTMLInputElement).checked).toBe(false);
+    remount.unmount();
+  });
+
   it('groups basic settings into four subsections', async () => {
     renderWithQueryClient(true, vi.fn());
     await screen.findByRole('option', { name: 'レビュー' });

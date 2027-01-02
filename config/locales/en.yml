@@ -403,6 +403,8 @@ en:
     label_timetable_calendar_error_invalid_extension: "Please select a .ics file."
     label_timetable_calendar_error_file_too_large: "File is too large (max 5MB). Export a shorter range."
     label_timetable_calendar_error_parse_failed: "Failed to read schedule file."
+    label_timetable_settings_show_all_day_events: "Show all-day calendar events at top of timeline"
+    label_timetable_calendar_all_day_label: "All-day"
     label_timetable_timer_stop: "Stop"
     label_timetable_timer_complete: "Complete"
     label_timetable_timer_start: "Start focus timer"

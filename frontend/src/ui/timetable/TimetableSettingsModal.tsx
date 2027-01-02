@@ -26,6 +26,7 @@ import {
   resolveDefaultSlotDurationMinutes,
   resolveEffectiveFixedBands,
   resolveMaxTimelineDays,
+  resolveShowAllDayCalendarEvents,
   resolveSnapMinutes,
   resolveTimelineRange,
   resolveVisibleWeekdays,
@@ -191,6 +192,7 @@ function TimetableSettingsForm({
   const snapMinutesId = useId();
   const defaultSlotDurationId = useId();
   const autoShiftId = useId();
+  const showAllDayCalendarEventsId = useId();
   const timelineStartId = useId();
   const timelineEndId = useId();
   const maxTimelineDaysId = useId();
@@ -206,6 +208,9 @@ function TimetableSettingsForm({
   );
   const [autoShiftOnHeavyInterrupt, setAutoShiftOnHeavyInterrupt] = useState<boolean>(
     () => resolveAutoShiftOnHeavyInterrupt(settings.autoShiftOnHeavyInterrupt),
+  );
+  const [showAllDayCalendarEvents, setShowAllDayCalendarEvents] = useState<boolean>(
+    () => resolveShowAllDayCalendarEvents(settings.showAllDayCalendarEvents),
   );
   const initialRange = resolveTimelineRange(settings);
   const [timelineStart, setTimelineStart] = useState(initialRange.startMinutes);
@@ -465,6 +470,7 @@ function TimetableSettingsForm({
       snapMinutes,
       defaultSlotDurationMinutes,
       autoShiftOnHeavyInterrupt,
+      showAllDayCalendarEvents,
       ...(timelineRangeChoice
         ? { timelineStartMinutes: timelineRangeChoice.startMinutes, timelineEndMinutes: timelineRangeChoice.endMinutes }
         : {}),
@@ -845,6 +851,22 @@ function TimetableSettingsForm({
                     <span>{autoShiftLabel}</span>
                   </label>
                   <span className="rk-timetable-settings-hint">{autoShiftHint}</span>
+                </div>
+
+                <span className="rk-timetable-settings-label" aria-hidden="true" />
+                <div className="rk-timetable-settings-control">
+                  <label className="rk-timetable-settings-checkbox-row" htmlFor={showAllDayCalendarEventsId}>
+                    <input
+                      id={showAllDayCalendarEventsId}
+                      data-testid="timetable-settings-show-all-day-events"
+                      type="checkbox"
+                      checked={showAllDayCalendarEvents}
+                      onChange={(event) => setShowAllDayCalendarEvents(event.target.checked)}
+                    />
+                    <span>
+                      {labels.timetable_settings_show_all_day_events ?? 'Show all-day calendar events at top of timeline'}
+                    </span>
+                  </label>
                 </div>
               </div>
             </section>
