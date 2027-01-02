@@ -2877,7 +2877,7 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 .rk-timetable-retry-item-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .rk-timetable-stash-btn { width: 100%; justify-content: center; }
 
-.rk-timetable-band-row { display: grid; grid-template-columns: 78px 78px minmax(0, 1fr) 86px auto; gap: 6px; align-items: center; }
+.rk-timetable-band-row { display: grid; grid-template-columns: 92px 92px minmax(0, 1fr) 86px auto; gap: 6px; align-items: center; }
 .rk-timetable-band-row select,
 .rk-timetable-band-row input { box-sizing: border-box; width: 100%; height: 30px; padding: 0 6px; border: 1px solid var(--rk-border-control); border-radius: 6px; background: var(--rk-bg-input); color: var(--rk-text-primary); font: 400 12px/1.4 var(--rk-font-main); }
 .rk-timetable-band-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

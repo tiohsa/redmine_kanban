@@ -9,6 +9,7 @@ import {
 import {
   assignExtraIssueColumnIndex,
   buildTimelineDayColumns,
+  FULL_DAY_RANGE,
   clearAllSlots,
   clearUnclosedSlots,
   countSlotsOutsideRange,
@@ -696,7 +697,7 @@ describe('timetable rollover, staleness, and tolerant parsers', () => {
         { id: 'early-long', startMinutes: 540, endMinutes: 600, label: 'Morning Long', tone: 'neutral' },
         { id: 'early-short', startMinutes: 540, endMinutes: 570, label: 'Morning Short', tone: 'neutral' },
         { id: 'out-of-range', startMinutes: 480, endMinutes: 540, label: 'Too early', tone: 'neutral' },
-        { id: 'non-15m', startMinutes: 545, endMinutes: 600, label: 'Bad snap', tone: 'neutral' },
+        { id: 'non-5m', startMinutes: 547, endMinutes: 600, label: 'Bad snap', tone: 'neutral' },
         { id: 'inverted', startMinutes: 600, endMinutes: 600, label: 'Zero len', tone: 'neutral' },
         { id: 'empty-label', startMinutes: 600, endMinutes: 630, label: '   ', tone: 'neutral' },
         { id: 'bad-tone', startMinutes: 600, endMinutes: 630, label: 'Bad tone', tone: 'danger' },
@@ -715,12 +716,51 @@ describe('timetable rollover, staleness, and tolerant parsers', () => {
       { id: 'ok', startMinutes: 540, endMinutes: 585, label: 'Triage', tone: 'neutral' },
       { id: 'bad-label', startMinutes: 600, endMinutes: 630, label: '  ', tone: 'neutral' },
       { id: 'bad-range', startMinutes: 720, endMinutes: 705, label: 'Inverted', tone: 'break' },
-      { id: 'bad-snap', startMinutes: 545, endMinutes: 585, label: 'Unaligned', tone: 'neutral' },
+      { id: 'bad-snap', startMinutes: 547, endMinutes: 585, label: 'Unaligned', tone: 'neutral' },
     ])).toEqual([
       { index: 1, code: 'empty_label' },
       { index: 2, code: 'invalid_range' },
       { index: 3, code: 'invalid_range' },
     ]);
+  });
+});
+
+describe('fixed band free-time (5-minute) bands', () => {
+  const base = { id: 'b', startMinutes: 545, endMinutes: 590, label: 'Triage', tone: 'neutral' as const };
+
+  it('accepts 5-minute aligned times and rejects minutes that are not multiples of 5', () => {
+    expect(validateFixedBands([
+      base,
+      { ...base, id: 'odd-start', startMinutes: 547 },
+      { ...base, id: 'odd-end', endMinutes: 593 },
+      { ...base, id: 'inverted', startMinutes: 600, endMinutes: 600 },
+    ], FULL_DAY_RANGE)).toEqual([
+      { index: 1, code: 'invalid_range' },
+      { index: 2, code: 'invalid_range' },
+      { index: 3, code: 'invalid_range' },
+    ]);
+  });
+
+  it('round-trips 5-minute bands and drops only corrupt or out-of-range entries', () => {
+    const parsed = parseTimetableSettings(JSON.stringify({
+      version: 1,
+      fixedBands: [
+        base,
+        { ...base, id: 'odd', startMinutes: 547 },
+        { ...base, id: 'negative', startMinutes: -5 },
+        { ...base, id: 'over', endMinutes: 1445 },
+      ],
+    }), []);
+    expect(parsed.fixedBands).toEqual([base]);
+  });
+
+  it('discards legacy active period fields on load', () => {
+    const parsed = parseTimetableSettings(JSON.stringify({
+      version: 1,
+      fixedBands: [{ ...base, activeFrom: '2027-01-05', activeTo: '2027-01-07' }],
+    }), []);
+    expect(parsed.fixedBands).toEqual([base]);
+    expect('activeFrom' in parsed.fixedBands![0]).toBe(false);
   });
 });
 

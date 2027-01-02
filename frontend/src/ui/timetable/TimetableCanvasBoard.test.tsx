@@ -8,7 +8,7 @@ import { createEmptyTimetableDailyState } from '../../model/timetable/defaults';
 import { placeOrMoveSlot } from '../../model/timetable/domain';
 import type { FixedBand, TimetableDailyState } from '../../model/timetable/types';
 import { TimetableCanvasBoard } from './TimetableCanvasBoard';
-import { minutesToTimelineY } from './timetableCanvasLayout';
+import { PIXELS_PER_MINUTE, minutesToTimelineY } from './timetableCanvasLayout';
 
 function createContextSpy() {
   const drawnTexts: string[] = [];
@@ -1116,6 +1116,18 @@ describe('TimetableCanvasBoard', () => {
     expect(spy.lineStrokes.filter((line) => line.strokeStyle === '#f1f5f9' && line.dash.length > 0)).toHaveLength(9);
   });
 
+  it('draws a non-15-minute band at minute precision with its exact time label', () => {
+    renderBoard({
+      colorTheme: 'light',
+      fixedBands: [{ id: 'odd', startMinutes: 620, endMinutes: 635, label: 'Short', tone: 'neutral' }],
+    });
+
+    const bandFills = spy.fillRectCalls.filter((call) => call.fillStyle === '#f1f5f9' && call.x >= 320);
+    expect(bandFills).toHaveLength(1);
+    expect(bandFills[0].height).toBe(15 * PIXELS_PER_MINUTE);
+    expect(spy.textFills).toContainEqual({ text: '10:20–10:35 Short', fillStyle: '#64748b' });
+  });
+
   it('draws both neutral and break fixed bands with recessed background, dashed border, no shadow, and #64748b text', () => {
     renderBoard({
       colorTheme: 'light',
@@ -1461,6 +1473,24 @@ describe('TimetableCanvasBoard', () => {
         );
         expect(redLine?.leftX).toBeCloseTo(490.4, 0);
         expect(redLine?.rightX).toBeCloseTo(604.8, 0);
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('draws a fixed band across the full multi-day dropzone width', () => {
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          colorTheme: 'light',
+          dayColumns: fiveDayColumns,
+          fixedBands: [{ id: 'all', startMinutes: 540, endMinutes: 585, label: 'All days', tone: 'neutral' }],
+        });
+        raf.flush();
+
+        const bandFills = spy.fillRectCalls.filter((call) => call.fillStyle === '#f1f5f9' && call.x >= 320);
+        expect(new Set(bandFills.map((call) => Math.round(call.x)))).toEqual(new Set([376]));
+        expect(new Set(bandFills.map((call) => Math.round(call.width)))).toEqual(new Set([572]));
       } finally {
         raf.restore();
       }

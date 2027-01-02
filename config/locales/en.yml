@@ -471,7 +471,7 @@ en:
     label_timetable_bands_tone_break: "Break"
     label_timetable_bands_delete: "Delete"
     label_timetable_bands_error_empty_label: "Enter a label for every fixed band."
-    label_timetable_bands_error_invalid_range: "End time must be after start time (09:00–18:00)."
+    label_timetable_bands_error_invalid_range: "Times must be in 5-minute steps, and the end time must be after the start time."
     label_timetable_band_default_morning_triage: "Morning triage & comms"
     label_timetable_band_default_buffer_1: "Buffer 1 (overflow & admin)"
     label_timetable_band_default_lunch_break: "Lunch break"

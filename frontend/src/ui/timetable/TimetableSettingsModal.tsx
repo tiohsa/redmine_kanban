@@ -13,7 +13,7 @@ import {
   MINUTES_PER_DAY,
   TIMELINE_DEFAULT_DURATION_OPTIONS,
   TIMELINE_MAX_DAYS_OPTIONS,
-  TIMELINE_SNAP_MINUTES,
+  FIXED_BAND_STEP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
   resolveDefaultFixedBands,
 } from '../../model/timetable/defaults';
@@ -59,11 +59,16 @@ const HOURS_PER_DAY = MINUTES_PER_DAY / 60;
 const TIMELINE_START_HOUR_OPTIONS: number[] = Array.from({ length: HOURS_PER_DAY }, (_, hour) => hour * 60);
 const TIMELINE_END_HOUR_OPTIONS: number[] = Array.from({ length: HOURS_PER_DAY }, (_, hour) => (hour + 1) * 60);
 
-function buildBandOptions(range: TimelineRange, offset: 0 | 1): number[] {
-  return Array.from(
-    { length: Math.floor((range.endMinutes - range.startMinutes) / TIMELINE_SNAP_MINUTES) },
-    (_, index) => range.startMinutes + (index + offset) * TIMELINE_SNAP_MINUTES,
-  );
+const MINUTES_PER_HOUR = 60;
+const LAST_TIME_INPUT_MINUTE = 23 * MINUTES_PER_HOUR + 59;
+
+function formatBandTimeInput(minutes: number): string {
+  return formatMinutesAsTime(Math.min(minutes, LAST_TIME_INPUT_MINUTE));
+}
+
+function parseBandTimeInput(value: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  return match ? Number(match[1]) * MINUTES_PER_HOUR + Number(match[2]) : null;
 }
 
 const formatHourOption = (minutes: number): string => `${String(minutes / 60).padStart(2, '0')}:00`;
@@ -196,8 +201,6 @@ function TimetableSettingsForm({
   );
   const [timelineError, setTimelineError] = useState<string | null>(null);
   const selectedRange = parseTimelineRange(timelineStart, timelineEnd) ?? DEFAULT_TIMELINE_RANGE;
-  const bandStartOptions = buildBandOptions(selectedRange, 0);
-  const bandEndOptions = buildBandOptions(selectedRange, 1);
   const [leftPaneWidthInput, setLeftPaneWidthInput] = useState(
     settings.leftPaneWidth !== undefined ? String(settings.leftPaneWidth) : '',
   );
@@ -345,6 +348,11 @@ function TimetableSettingsForm({
     setFixedBands((current) => current.map((band) => (band.id === id ? { ...band, ...patch } : band)));
   };
 
+  const updateBandTime = (id: string, field: 'startMinutes' | 'endMinutes', value: string) => {
+    const minutes = parseBandTimeInput(value);
+    if (minutes !== null) updateBand(id, { [field]: minutes });
+  };
+
   const addBand = () => {
     setBandError(null);
     setFixedBandsDirty(true);
@@ -397,7 +405,7 @@ function TimetableSettingsForm({
         setBandError(
           first.code === 'empty_label'
             ? (labels.timetable_bands_error_empty_label ?? 'Enter a label for every fixed band.')
-            : (labels.timetable_bands_error_invalid_range ?? 'End time must be after start time (09:00–18:00).'),
+            : (labels.timetable_bands_error_invalid_range ?? 'Times must be in 5-minute steps, and the end time must be after the start time.'),
         );
         return;
       }
@@ -484,7 +492,7 @@ function TimetableSettingsForm({
           </button>
         </div>
 
-        <form className="rk-timetable-settings-form" onSubmit={handleSubmit}>
+        <form className="rk-timetable-settings-form" noValidate onSubmit={handleSubmit}>
           <div className="rk-timetable-settings-body">
             <div className="rk-timetable-settings-section-head">
               <span className="rk-timetable-settings-section-title">{basicSectionLabel}</span>
@@ -996,24 +1004,20 @@ function TimetableSettingsForm({
               ) : null}
               {fixedBands.map((band, index) => (
                 <div key={band.id} className="rk-timetable-band-row" data-testid={`fixed-band-row-${index}`}>
-                  <select
+                  <input
+                    type="time"
+                    step={FIXED_BAND_STEP_MINUTES * MINUTES_PER_HOUR}
                     aria-label={`${labels.timetable_bands_start ?? 'Start'} #${index + 1}`}
-                    value={String(band.startMinutes)}
-                    onChange={(event) => updateBand(band.id, { startMinutes: Number(event.target.value) })}
-                  >
-                    {bandStartOptions.map((minutes) => (
-                      <option key={minutes} value={String(minutes)}>{formatMinutesAsTime(minutes)}</option>
-                    ))}
-                  </select>
-                  <select
+                    value={formatBandTimeInput(band.startMinutes)}
+                    onChange={(event) => updateBandTime(band.id, 'startMinutes', event.target.value)}
+                  />
+                  <input
+                    type="time"
+                    step={FIXED_BAND_STEP_MINUTES * MINUTES_PER_HOUR}
                     aria-label={`${labels.timetable_bands_end ?? 'End'} #${index + 1}`}
-                    value={String(band.endMinutes)}
-                    onChange={(event) => updateBand(band.id, { endMinutes: Number(event.target.value) })}
-                  >
-                    {bandEndOptions.map((minutes) => (
-                      <option key={minutes} value={String(minutes)}>{formatMinutesAsTime(minutes)}</option>
-                    ))}
-                  </select>
+                    value={formatBandTimeInput(band.endMinutes)}
+                    onChange={(event) => updateBandTime(band.id, 'endMinutes', event.target.value)}
+                  />
                   <input
                     type="text"
                     aria-label={`${labels.timetable_bands_band_label ?? 'Label'} #${index + 1}`}

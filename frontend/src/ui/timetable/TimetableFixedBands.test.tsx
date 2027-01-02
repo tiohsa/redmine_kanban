@@ -61,7 +61,7 @@ const LABELS: Record<string, string> = {
   timetable_bands_tone_break: '休憩',
   timetable_bands_delete: '削除',
   timetable_bands_error_empty_label: 'すべての固定枠にラベルを入力してください。',
-  timetable_bands_error_invalid_range: '終了時刻は開始時刻より後（09:00–18:00）にしてください。',
+  timetable_bands_error_invalid_range: '時刻は5分刻みで、終了時刻は開始時刻より後にしてください。',
   timetable_band_default_morning_triage: '朝トリアージ・連絡枠',
   timetable_band_default_buffer_1: 'バッファ①（吸収・雑務）',
   timetable_band_default_lunch_break: '昼休憩',
@@ -194,8 +194,8 @@ describe('TimetableFixedBands', () => {
     fireEvent.click(within(editor).getByRole('button', { name: '+ 固定枠を追加' }));
     const newRow = screen.getByTestId('fixed-band-row-7');
     fireEvent.change(within(newRow).getByLabelText('ラベル #8'), { target: { value: '夕方レビュー' } });
-    fireEvent.change(within(newRow).getByLabelText('開始 #8'), { target: { value: '1020' } });
-    fireEvent.change(within(newRow).getByLabelText('終了 #8'), { target: { value: '1050' } });
+    fireEvent.change(within(newRow).getByLabelText('開始 #8'), { target: { value: '17:00' } });
+    fireEvent.change(within(newRow).getByLabelText('終了 #8'), { target: { value: '17:30' } });
     fireEvent.change(within(newRow).getByLabelText('トーン #8'), { target: { value: 'break' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
@@ -222,11 +222,68 @@ describe('TimetableFixedBands', () => {
 
     const newRow = screen.getByTestId('fixed-band-row-7');
     fireEvent.change(within(newRow).getByLabelText('ラベル #8'), { target: { value: '逆転枠' } });
-    fireEvent.change(within(newRow).getByLabelText('開始 #8'), { target: { value: '720' } });
-    fireEvent.change(within(newRow).getByLabelText('終了 #8'), { target: { value: '660' } });
+    fireEvent.change(within(newRow).getByLabelText('開始 #8'), { target: { value: '12:00' } });
+    fireEvent.change(within(newRow).getByLabelText('終了 #8'), { target: { value: '11:00' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(screen.getByRole('alert').textContent).toContain('終了時刻は開始時刻より後（09:00–18:00）にしてください。');
+    expect(screen.getByRole('alert').textContent).toContain('時刻は5分刻みで、終了時刻は開始時刻より後にしてください。');
     expect(localStorage.getItem(SETTINGS_KEY)).toBeNull();
+  });
+
+  it('uses 5-minute time inputs and persists arbitrary 5-minute band times', () => {
+    renderHarness();
+    const editor = openBandEditor();
+    fireEvent.click(within(editor).getByRole('button', { name: '+ 固定枠を追加' }));
+    const newRow = screen.getByTestId('fixed-band-row-7');
+    const startInput = within(newRow).getByLabelText('開始 #8') as HTMLInputElement;
+    expect(startInput.type).toBe('time');
+    expect(startInput.step).toBe('300');
+    expect(within(newRow).queryByLabelText('開始日 #8')).toBeNull();
+
+    fireEvent.change(within(newRow).getByLabelText('ラベル #8'), { target: { value: '朝会' } });
+    fireEvent.change(startInput, { target: { value: '09:05' } });
+    fireEvent.change(within(newRow).getByLabelText('終了 #8'), { target: { value: '09:50' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)!).fixedBands;
+    expect(saved.find((band: { label: string }) => band.label === '朝会')).toMatchObject({ startMinutes: 545, endMinutes: 590 });
+    expect(screen.getByText(/09:05–09:50 朝会/)).toBeTruthy();
+  });
+
+  it('blocks save when a band time minute is not a multiple of 5', () => {
+    renderHarness();
+    const editor = openBandEditor();
+    fireEvent.click(within(editor).getByRole('button', { name: '+ 固定枠を追加' }));
+    const newRow = screen.getByTestId('fixed-band-row-7');
+    const saveButton = within(screen.getByRole('dialog')).getByRole('button', { name: '保存' });
+    expect(saveButton.closest('form')?.noValidate).toBe(true);
+    fireEvent.change(within(newRow).getByLabelText('ラベル #8'), { target: { value: '端数' } });
+    fireEvent.change(within(newRow).getByLabelText('開始 #8'), { target: { value: '09:07' } });
+    fireEvent.change(within(newRow).getByLabelText('終了 #8'), { target: { value: '10:00' } });
+    fireEvent.click(saveButton);
+    expect(screen.getByRole('alert').textContent).toContain('終了時刻は開始時刻より後');
+    expect(localStorage.getItem(SETTINGS_KEY)).toBeNull();
+  });
+
+  it('preserves untouched legacy 24:00 fixed band on save with native validation disabled', () => {
+    const legacyBand = { id: 'late', startMinutes: 1380, endMinutes: 1440, label: '深夜枠', tone: 'neutral' };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      version: 1,
+      updatedAt: 100,
+      targetStatusIds: [1],
+      timelineStartMinutes: 540,
+      timelineEndMinutes: 1440,
+      fixedBands: [legacyBand],
+    }));
+
+    renderHarness();
+    openBandEditor();
+    const row = screen.getByTestId('fixed-band-row-0');
+    const saveButton = within(screen.getByRole('dialog')).getByRole('button', { name: '保存' });
+    expect(saveButton.closest('form')?.noValidate).toBe(true);
+    expect((within(row).getByLabelText('終了 #1') as HTMLInputElement).value).toBe('23:59');
+    fireEvent.click(saveButton);
+
+    expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!).fixedBands).toEqual([legacyBand]);
   });
 
   it('preserves explicit empty band list across reload and restores 7 defaults on reset', () => {

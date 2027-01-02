@@ -19,6 +19,7 @@ import {
   TIMELINE_DEFAULT_DURATION_OPTIONS,
   TIMELINE_END_MINUTES,
   TIMELINE_MAX_DAYS_OPTIONS,
+  FIXED_BAND_STEP_MINUTES,
   TIMELINE_SNAP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
   TIMELINE_START_MINUTES,
@@ -781,7 +782,7 @@ const isValidBandMinute = (value: unknown, bounds: TimelineRange = DEFAULT_TIMEL
   && Number.isInteger(value)
   && value >= bounds.startMinutes
   && value <= bounds.endMinutes
-  && value % TIMELINE_SNAP_MINUTES === 0;
+  && value % FIXED_BAND_STEP_MINUTES === 0;
 
 export function resolveEffectiveFixedBands(
   settings: TimetableSettings,

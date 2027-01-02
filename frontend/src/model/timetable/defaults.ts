@@ -12,6 +12,7 @@ export const TIMELINE_END_MINUTES = 1080;
 export const MINUTES_PER_DAY = 1440;
 export const MIN_TIMELINE_RANGE_MINUTES = 60;
 export const TIMELINE_SNAP_MINUTES = 15;
+export const FIXED_BAND_STEP_MINUTES = 5;
 export const TIMELINE_SNAP_OPTIONS = [1, 5, 10, 15] as const;
 export const DEFAULT_TIMELINE_SNAP_MINUTES = 15;
 export const TIMELINE_SLOT_STEP_MINUTES = 1;

@@ -471,7 +471,7 @@ ja:
     label_timetable_bands_tone_break: "休憩"
     label_timetable_bands_delete: "削除"
     label_timetable_bands_error_empty_label: "すべての固定枠にラベルを入力してください。"
-    label_timetable_bands_error_invalid_range: "終了時刻は開始時刻より後（09:00–18:00）にしてください。"
+    label_timetable_bands_error_invalid_range: "時刻は5分刻みで、終了時刻は開始時刻より後にしてください。"
     label_timetable_band_default_morning_triage: "朝トリアージ・連絡枠"
     label_timetable_band_default_buffer_1: "バッファ①（吸収・雑務）"
     label_timetable_band_default_lunch_break: "昼休憩"
