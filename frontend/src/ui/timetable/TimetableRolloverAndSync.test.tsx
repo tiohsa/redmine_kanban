@@ -10,6 +10,7 @@ import { useTimetableSettings } from '../../application/timetable/useTimetableSe
 import type { BoardData } from '../../model/board/types';
 import { buildRolloverSummary } from '../../model/timetable/rollover';
 import type { TimetableStatusOption } from '../../model/timetable/types';
+import cssContent from '../styles.css?raw';
 import { TimetableExecutionView } from './TimetableExecutionView';
 
 vi.mock('../../infrastructure/api/http', async () => {
@@ -422,5 +423,24 @@ describe('TimetableRolloverAndSync', () => {
     fireEvent.click(screen.getByRole('button', { name: '記録して次へ' }));
     expect(await screen.findByText('別のタブで既に記録済みのため送信をスキップしました。')).toBeTruthy();
     expect(mockedPostJson).not.toHaveBeenCalled();
+  });
+
+  it('sizes rollover modal action buttons to fit their labels without fixed 32px overflow', () => {
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: YESTERDAY,
+      updatedAt: 100,
+      slots: {},
+      dailyLogs: { '20': { unrecordedSeconds: 900, recordedSeconds: 0, extensionCount: 0 } },
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+
+    renderHarness();
+    const recordButton = screen.getByRole('button', { name: '実績を記録して今日を開始' });
+    const actionsRow = recordButton.closest('.rk-timetable-rollover-actions');
+    expect(actionsRow?.className).toContain('rk-modal-actions');
+    expect(cssContent).toMatch(/\.rk-timetable-rollover-modal\s+\.rk-modal-actions\s+\.rk-btn\s*\{[^}]*width:\s*auto/);
+    expect(cssContent).toMatch(/\.rk-timetable-rollover-modal\s+\.rk-modal-actions\s+\.rk-btn\s*\{[^}]*white-space:\s*normal/);
+    expect(cssContent).toMatch(/\.rk-timetable-rollover-modal\s+\.rk-modal-actions\s*\{[^}]*flex-wrap:\s*wrap/);
   });
 });

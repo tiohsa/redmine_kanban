@@ -206,6 +206,11 @@ function TimetableSettingsForm({
 
   const title = labels.timetable_settings_title ?? "Today's Execution & Interruption Settings";
   const basicSectionLabel = labels.timetable_settings_basic_section ?? 'Basic settings';
+  const groupInterruptTimeLabel = labels.timetable_settings_group_interrupt_time ?? 'Interruption & Time Entry';
+  const groupStatusLabel = labels.timetable_settings_group_status ?? 'Status Transitions';
+  const groupLeftPaneLabel = labels.timetable_settings_group_left_pane ?? 'Left Pane Display';
+  const groupTimelineLabel = labels.timetable_settings_group_timeline ?? 'Timeline';
+  const timelineRangeLabel = labels.timetable_settings_timeline_range ?? 'Timeline hours';
   const intakeLabel = labels.timetable_settings_intake_issue ?? 'Intake issue ID';
   const verifyLabel = verification.status === 'loading'
     ? (labels.timetable_settings_verifying ?? 'Verifying...')
@@ -467,267 +472,296 @@ function TimetableSettingsForm({
           </button>
         </div>
 
-        <form className="rk-timetable-settings-section" onSubmit={handleSubmit}>
-          <div className="rk-timetable-settings-section-head">
-            <span className="rk-timetable-settings-section-title">{basicSectionLabel}</span>
-          </div>
-
-          <div className="rk-timetable-settings-grid">
-            <label className="rk-timetable-settings-label" htmlFor={intakeId}>{intakeLabel}</label>
-            <div className="rk-timetable-settings-control">
-              <div className="rk-timetable-settings-inline">
-                <input
-                  id={intakeId}
-                  type="text"
-                  inputMode="numeric"
-                  className="rk-timetable-settings-input"
-                  value={intakeInput}
-                  autoFocus
-                  placeholder={labels.timetable_settings_intake_placeholder ?? 'e.g. 9000'}
-                  onChange={(event) => {
-                    setIntakeInput(event.target.value);
-                    setIntakeInputError(null);
-                    if (verification.status !== 'idle') {
-                      onResetVerification();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="rk-timetable-settings-verify-btn"
-                  disabled={verification.status === 'loading'}
-                  onClick={() => {
-                    setIntakeInputError(null);
-                    void onVerifyIntakeIssue(intakeInput);
-                  }}
-                >
-                  {verifyLabel}
-                </button>
-                {verification.status === 'valid' ? (
-                  <span className="rk-timetable-settings-feedback is-valid" role="status">
-                    ✓ {labels.timetable_settings_intake_valid ?? 'Valid (time tracking ON)'}
-                  </span>
-                ) : null}
-              </div>
-              {intakeInputError ? (
-                <div className="rk-timetable-settings-feedback is-error" role="alert">
-                  {intakeInputError}
-                </div>
-              ) : null}
-              {(verification.status === 'invalid' || verification.status === 'not_found' || verification.status === 'error') ? (
-                <div className="rk-timetable-settings-feedback is-error" role="alert">
-                  {verification.reasons.map((reason) => reasonLabel(reason, labels)).join(' ')}
-                </div>
-              ) : null}
+        <form className="rk-timetable-settings-form" onSubmit={handleSubmit}>
+          <div className="rk-timetable-settings-body">
+            <div className="rk-timetable-settings-section-head">
+              <span className="rk-timetable-settings-section-title">{basicSectionLabel}</span>
             </div>
 
-            <label className="rk-timetable-settings-label" htmlFor={activityId}>{activityLabel}</label>
-            <div className="rk-timetable-settings-control">
-              <select
-                id={activityId}
-                className="rk-timetable-settings-select"
-                value={defaultActivityId === null ? '' : String(defaultActivityId)}
-                disabled={activitiesLoading}
-                onChange={(event) => setDefaultActivityId(parseNullableSelect(event.target.value))}
-              >
-                <option value="">{activityUnsetLabel}</option>
-                {activities.map((activity) => (
-                  <option key={activity.id} value={String(activity.id)}>
-                    {activity.name}
-                  </option>
-                ))}
-              </select>
-              {activitiesLoading ? (
-                <span className="rk-timetable-settings-hint" role="status">
-                  {labels.timetable_settings_activities_loading ?? 'Loading activities...'}
-                </span>
-              ) : null}
-              {activitiesError ? (
-                <span className="rk-timetable-settings-feedback is-error" role="alert">
-                  {labels.timetable_settings_activities_error ?? 'Could not load activities. Other settings can still be saved.'}
-                </span>
-              ) : null}
-            </div>
-
-            <label className="rk-timetable-settings-label" htmlFor={startStatusId}>{startLabel}</label>
-            <div className="rk-timetable-settings-control">
-              <select
-                id={startStatusId}
-                className="rk-timetable-settings-select"
-                value={startStatus === null ? '' : String(startStatus)}
-                onChange={(event) => setStartStatus(parseNullableSelect(event.target.value))}
-              >
-                <option value="">{statusUnsetLabel}</option>
-                {statuses.map((status) => (
-                  <option key={status.id} value={String(status.id)}>
-                    {status.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <label className="rk-timetable-settings-label" htmlFor={completeStatusId}>{completeLabel}</label>
-            <div className="rk-timetable-settings-control">
-              <select
-                id={completeStatusId}
-                className="rk-timetable-settings-select"
-                value={completeStatus === null ? '' : String(completeStatus)}
-                onChange={(event) => setCompleteStatus(parseNullableSelect(event.target.value))}
-              >
-                <option value="">{statusUnsetLabel}</option>
-                {statuses.map((status) => (
-                  <option key={status.id} value={String(status.id)}>
-                    {status.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <span className="rk-timetable-settings-label" id={`${titleId}-target-cols`}>{targetStatusesLabel}</span>
-            <div className="rk-timetable-settings-control">
-              <div className="rk-timetable-chip-group" role="group" aria-labelledby={`${titleId}-target-cols`}>
-                {statuses.map((status) => {
-                  const selected = targetStatusIds.includes(status.id);
-                  return (
+            <section className="rk-timetable-settings-group" aria-labelledby={`${titleId}-group-interrupt`}>
+              <h4 id={`${titleId}-group-interrupt`} className="rk-timetable-settings-group-title">
+                {groupInterruptTimeLabel}
+              </h4>
+              <div className="rk-timetable-settings-grid">
+                <label className="rk-timetable-settings-label" htmlFor={intakeId}>{intakeLabel}</label>
+                <div className="rk-timetable-settings-control">
+                  <div className="rk-timetable-settings-inline">
+                    <input
+                      id={intakeId}
+                      type="text"
+                      inputMode="numeric"
+                      className="rk-timetable-settings-input"
+                      value={intakeInput}
+                      autoFocus
+                      placeholder={labels.timetable_settings_intake_placeholder ?? 'e.g. 9000'}
+                      onChange={(event) => {
+                        setIntakeInput(event.target.value);
+                        setIntakeInputError(null);
+                        if (verification.status !== 'idle') {
+                          onResetVerification();
+                        }
+                      }}
+                    />
                     <button
-                      key={status.id}
                       type="button"
-                      className={`rk-timetable-chip${selected ? ' is-selected' : ''}`}
-                      aria-pressed={selected}
-                      onClick={() => setTargetStatusIds((current) => toggleTargetStatusId(current, status.id))}
+                      className="rk-timetable-settings-verify-btn"
+                      disabled={verification.status === 'loading'}
+                      onClick={() => {
+                        setIntakeInputError(null);
+                        void onVerifyIntakeIssue(intakeInput);
+                      }}
                     >
-                      <span>{status.name}</span>
-                      {selected ? <span aria-hidden="true">✓</span> : null}
+                      {verifyLabel}
                     </button>
-                  );
-                })}
+                    {verification.status === 'valid' ? (
+                      <span className="rk-timetable-settings-feedback is-valid" role="status">
+                        ✓ {labels.timetable_settings_intake_valid ?? 'Valid (time tracking ON)'}
+                      </span>
+                    ) : null}
+                  </div>
+                  {intakeInputError ? (
+                    <div className="rk-timetable-settings-feedback is-error" role="alert">
+                      {intakeInputError}
+                    </div>
+                  ) : null}
+                  {(verification.status === 'invalid' || verification.status === 'not_found' || verification.status === 'error') ? (
+                    <div className="rk-timetable-settings-feedback is-error" role="alert">
+                      {verification.reasons.map((reason) => reasonLabel(reason, labels)).join(' ')}
+                    </div>
+                  ) : null}
+                </div>
+
+                <label className="rk-timetable-settings-label" htmlFor={activityId}>{activityLabel}</label>
+                <div className="rk-timetable-settings-control">
+                  <select
+                    id={activityId}
+                    className="rk-timetable-settings-select"
+                    value={defaultActivityId === null ? '' : String(defaultActivityId)}
+                    disabled={activitiesLoading}
+                    onChange={(event) => setDefaultActivityId(parseNullableSelect(event.target.value))}
+                  >
+                    <option value="">{activityUnsetLabel}</option>
+                    {activities.map((activity) => (
+                      <option key={activity.id} value={String(activity.id)}>
+                        {activity.name}
+                      </option>
+                    ))}
+                  </select>
+                  {activitiesLoading ? (
+                    <span className="rk-timetable-settings-hint" role="status">
+                      {labels.timetable_settings_activities_loading ?? 'Loading activities...'}
+                    </span>
+                  ) : null}
+                  {activitiesError ? (
+                    <span className="rk-timetable-settings-feedback is-error" role="alert">
+                      {labels.timetable_settings_activities_error ?? 'Could not load activities. Other settings can still be saved.'}
+                    </span>
+                  ) : null}
+                </div>
               </div>
-              <span className="rk-timetable-settings-hint">{targetStatusesHint}</span>
-            </div>
+            </section>
 
-            <label className="rk-timetable-settings-label" htmlFor={leftPaneWidthId}>{leftPaneWidthLabel}</label>
-            <div className="rk-timetable-settings-control">
-              <div className="rk-timetable-settings-inline">
-                <input
-                  id={leftPaneWidthId}
-                  type="text"
-                  inputMode="numeric"
-                  className="rk-timetable-settings-input"
-                  value={leftPaneWidthInput}
-                  placeholder={defaultLeftPaneWidthPlaceholder}
-                  onChange={(event) => {
-                    setLeftPaneWidthInput(event.target.value);
-                    setLeftPaneWidthError(null);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="rk-timetable-settings-verify-btn"
-                  onClick={() => {
-                    setLeftPaneWidthInput('');
-                    setLeftPaneWidthError(null);
-                  }}
-                >
-                  {leftPaneWidthResetLabel}
-                </button>
+            <section className="rk-timetable-settings-group" aria-labelledby={`${titleId}-group-status`}>
+              <h4 id={`${titleId}-group-status`} className="rk-timetable-settings-group-title">
+                {groupStatusLabel}
+              </h4>
+              <div className="rk-timetable-settings-grid">
+                <label className="rk-timetable-settings-label" htmlFor={startStatusId}>{startLabel}</label>
+                <div className="rk-timetable-settings-control">
+                  <select
+                    id={startStatusId}
+                    className="rk-timetable-settings-select"
+                    value={startStatus === null ? '' : String(startStatus)}
+                    onChange={(event) => setStartStatus(parseNullableSelect(event.target.value))}
+                  >
+                    <option value="">{statusUnsetLabel}</option>
+                    {statuses.map((status) => (
+                      <option key={status.id} value={String(status.id)}>
+                        {status.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="rk-timetable-settings-label" htmlFor={completeStatusId}>{completeLabel}</label>
+                <div className="rk-timetable-settings-control">
+                  <select
+                    id={completeStatusId}
+                    className="rk-timetable-settings-select"
+                    value={completeStatus === null ? '' : String(completeStatus)}
+                    onChange={(event) => setCompleteStatus(parseNullableSelect(event.target.value))}
+                  >
+                    <option value="">{statusUnsetLabel}</option>
+                    {statuses.map((status) => (
+                      <option key={status.id} value={String(status.id)}>
+                        {status.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <span className="rk-timetable-settings-hint">{leftPaneWidthHint}</span>
-              {leftPaneWidthError ? (
-                <span className="rk-timetable-settings-feedback is-error" role="alert">
-                  {leftPaneWidthError}
-                </span>
-              ) : null}
-            </div>
+            </section>
 
-            <label className="rk-timetable-settings-label" htmlFor={timelineStartId}>{timelineStartLabel}</label>
-            <div className="rk-timetable-settings-control">
-              <select
-                id={timelineStartId}
-                className="rk-timetable-settings-select"
-                value={String(timelineStart)}
-                onChange={(event) => setTimelineStart(Number(event.target.value))}
-              >
-                {TIMELINE_START_HOUR_OPTIONS.map((minutes) => (
-                  <option key={minutes} value={String(minutes)}>{formatHourOption(minutes)}</option>
-                ))}
-              </select>
-              <span className="rk-timetable-settings-hint">{timelineHint}</span>
-            </div>
+            <section className="rk-timetable-settings-group" aria-labelledby={`${titleId}-group-left`}>
+              <h4 id={`${titleId}-group-left`} className="rk-timetable-settings-group-title">
+                {groupLeftPaneLabel}
+              </h4>
+              <div className="rk-timetable-settings-grid">
+                <span className="rk-timetable-settings-label" id={`${titleId}-target-cols`}>{targetStatusesLabel}</span>
+                <div className="rk-timetable-settings-control">
+                  <div className="rk-timetable-chip-group" role="group" aria-labelledby={`${titleId}-target-cols`}>
+                    {statuses.map((status) => {
+                      const selected = targetStatusIds.includes(status.id);
+                      return (
+                        <button
+                          key={status.id}
+                          type="button"
+                          className={`rk-timetable-chip${selected ? ' is-selected' : ''}`}
+                          aria-pressed={selected}
+                          onClick={() => setTargetStatusIds((current) => toggleTargetStatusId(current, status.id))}
+                        >
+                          <span>{status.name}</span>
+                          {selected ? <span aria-hidden="true">✓</span> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="rk-timetable-settings-hint">{targetStatusesHint}</span>
+                </div>
 
-            <label className="rk-timetable-settings-label" htmlFor={timelineEndId}>{timelineEndLabel}</label>
-            <div className="rk-timetable-settings-control">
-              <select
-                id={timelineEndId}
-                className="rk-timetable-settings-select"
-                value={String(timelineEnd)}
-                onChange={(event) => setTimelineEnd(Number(event.target.value))}
-              >
-                {TIMELINE_END_HOUR_OPTIONS.map((minutes) => (
-                  <option key={minutes} value={String(minutes)}>{formatHourOption(minutes)}</option>
-                ))}
-              </select>
-              {timelineError ? (
-                <span className="rk-timetable-settings-feedback is-error" role="alert">{timelineError}</span>
-              ) : null}
-            </div>
+                <label className="rk-timetable-settings-label" htmlFor={leftPaneWidthId}>{leftPaneWidthLabel}</label>
+                <div className="rk-timetable-settings-control">
+                  <div className="rk-timetable-settings-inline">
+                    <input
+                      id={leftPaneWidthId}
+                      type="text"
+                      inputMode="numeric"
+                      className="rk-timetable-settings-input"
+                      value={leftPaneWidthInput}
+                      placeholder={defaultLeftPaneWidthPlaceholder}
+                      onChange={(event) => {
+                        setLeftPaneWidthInput(event.target.value);
+                        setLeftPaneWidthError(null);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="rk-timetable-settings-verify-btn"
+                      onClick={() => {
+                        setLeftPaneWidthInput('');
+                        setLeftPaneWidthError(null);
+                      }}
+                    >
+                      {leftPaneWidthResetLabel}
+                    </button>
+                  </div>
+                  <span className="rk-timetable-settings-hint">{leftPaneWidthHint}</span>
+                  {leftPaneWidthError ? (
+                    <span className="rk-timetable-settings-feedback is-error" role="alert">
+                      {leftPaneWidthError}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </section>
 
-            <label className="rk-timetable-settings-label" htmlFor={snapMinutesId}>{snapMinutesLabel}</label>
-            <div className="rk-timetable-settings-control">
-              <select
-                id={snapMinutesId}
-                className="rk-timetable-settings-select"
-                value={String(snapMinutes)}
-                onChange={(event) => {
-                  const parsed = Number(event.target.value);
-                  setSnapMinutes(resolveSnapMinutes(parsed));
-                }}
-              >
-                {TIMELINE_SNAP_OPTIONS.map((option) => (
-                  <option key={option} value={String(option)}>
-                    {minuteUnitTemplate.replace('%{minutes}', String(option))}
-                  </option>
-                ))}
-              </select>
-              <span className="rk-timetable-settings-hint">{snapMinutesHint}</span>
-            </div>
+            <section className="rk-timetable-settings-group" aria-labelledby={`${titleId}-group-timeline`}>
+              <h4 id={`${titleId}-group-timeline`} className="rk-timetable-settings-group-title">
+                {groupTimelineLabel}
+              </h4>
+              <div className="rk-timetable-settings-grid">
+                <span className="rk-timetable-settings-label" id={`${titleId}-timeline-range`}>{timelineRangeLabel}</span>
+                <div className="rk-timetable-settings-control">
+                  <div className="rk-timetable-settings-range" role="group" aria-labelledby={`${titleId}-timeline-range`}>
+                    <select
+                      id={timelineStartId}
+                      aria-label={timelineStartLabel}
+                      className="rk-timetable-settings-select"
+                      value={String(timelineStart)}
+                      onChange={(event) => setTimelineStart(Number(event.target.value))}
+                    >
+                      {TIMELINE_START_HOUR_OPTIONS.map((minutes) => (
+                        <option key={minutes} value={String(minutes)}>{formatHourOption(minutes)}</option>
+                      ))}
+                    </select>
+                    <span className="rk-timetable-settings-range-sep" aria-hidden="true">〜</span>
+                    <select
+                      id={timelineEndId}
+                      aria-label={timelineEndLabel}
+                      className="rk-timetable-settings-select"
+                      value={String(timelineEnd)}
+                      onChange={(event) => setTimelineEnd(Number(event.target.value))}
+                    >
+                      {TIMELINE_END_HOUR_OPTIONS.map((minutes) => (
+                        <option key={minutes} value={String(minutes)}>{formatHourOption(minutes)}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <span className="rk-timetable-settings-hint">{timelineHint}</span>
+                  {timelineError ? (
+                    <span className="rk-timetable-settings-feedback is-error" role="alert">{timelineError}</span>
+                  ) : null}
+                </div>
 
-            <label className="rk-timetable-settings-label" htmlFor={defaultSlotDurationId}>
-              {defaultSlotDurationLabel}
-            </label>
-            <div className="rk-timetable-settings-control">
-              <select
-                id={defaultSlotDurationId}
-                className="rk-timetable-settings-select"
-                value={String(defaultSlotDurationMinutes)}
-                onChange={(event) => {
-                  const parsed = Number(event.target.value);
-                  setDefaultSlotDurationMinutes(resolveDefaultSlotDurationMinutes(parsed));
-                }}
-              >
-                {TIMELINE_DEFAULT_DURATION_OPTIONS.map((option) => (
-                  <option key={option} value={String(option)}>
-                    {minuteUnitTemplate.replace('%{minutes}', String(option))}
-                  </option>
-                ))}
-              </select>
-              <span className="rk-timetable-settings-hint">{defaultSlotDurationHint}</span>
-            </div>
+                <label className="rk-timetable-settings-label" htmlFor={snapMinutesId}>{snapMinutesLabel}</label>
+                <div className="rk-timetable-settings-control">
+                  <select
+                    id={snapMinutesId}
+                    className="rk-timetable-settings-select"
+                    value={String(snapMinutes)}
+                    onChange={(event) => {
+                      const parsed = Number(event.target.value);
+                      setSnapMinutes(resolveSnapMinutes(parsed));
+                    }}
+                  >
+                    {TIMELINE_SNAP_OPTIONS.map((option) => (
+                      <option key={option} value={String(option)}>
+                        {minuteUnitTemplate.replace('%{minutes}', String(option))}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="rk-timetable-settings-hint">{snapMinutesHint}</span>
+                </div>
 
-            <label className="rk-timetable-settings-label" htmlFor={autoShiftId}>
-              {autoShiftLabel}
-            </label>
-            <div className="rk-timetable-settings-control">
-              <input
-                id={autoShiftId}
-                type="checkbox"
-                checked={autoShiftOnHeavyInterrupt}
-                onChange={(event) => setAutoShiftOnHeavyInterrupt(event.target.checked)}
-              />
-              <span className="rk-timetable-settings-hint">{autoShiftHint}</span>
-            </div>
-          </div>
+                <label className="rk-timetable-settings-label" htmlFor={defaultSlotDurationId}>
+                  {defaultSlotDurationLabel}
+                </label>
+                <div className="rk-timetable-settings-control">
+                  <select
+                    id={defaultSlotDurationId}
+                    className="rk-timetable-settings-select"
+                    value={String(defaultSlotDurationMinutes)}
+                    onChange={(event) => {
+                      const parsed = Number(event.target.value);
+                      setDefaultSlotDurationMinutes(resolveDefaultSlotDurationMinutes(parsed));
+                    }}
+                  >
+                    {TIMELINE_DEFAULT_DURATION_OPTIONS.map((option) => (
+                      <option key={option} value={String(option)}>
+                        {minuteUnitTemplate.replace('%{minutes}', String(option))}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="rk-timetable-settings-hint">{defaultSlotDurationHint}</span>
+                </div>
 
-          <div className="rk-settings-section-divider" />
+                <span className="rk-timetable-settings-label" aria-hidden="true" />
+                <div className="rk-timetable-settings-control">
+                  <label className="rk-timetable-settings-checkbox-row" htmlFor={autoShiftId}>
+                    <input
+                      id={autoShiftId}
+                      type="checkbox"
+                      checked={autoShiftOnHeavyInterrupt}
+                      onChange={(event) => setAutoShiftOnHeavyInterrupt(event.target.checked)}
+                    />
+                    <span>{autoShiftLabel}</span>
+                  </label>
+                  <span className="rk-timetable-settings-hint">{autoShiftHint}</span>
+                </div>
+              </div>
+            </section>
+
+            <div className="rk-settings-section-divider" />
 
           <div className="rk-timetable-settings-section-head">
             <span className="rk-timetable-settings-section-title">
@@ -982,7 +1016,9 @@ function TimetableSettingsForm({
             </div>
           ) : null}
 
-          <div className="rk-modal-actions">
+          </div>
+
+          <div className="rk-modal-actions rk-timetable-settings-footer">
             <button type="button" className="rk-btn" onClick={onClose}>
               {labels.cancel ?? 'Cancel'}
             </button>

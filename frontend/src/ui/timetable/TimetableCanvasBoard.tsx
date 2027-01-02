@@ -93,30 +93,18 @@ const INDICATOR_EDGE_MARGIN = 4;
 
 function drawDropTimeIndicator(
   ctx: CanvasRenderingContext2D,
-  params: { startLabel: string; badgeLabel: string; railCenterX: number; y: number; color: string },
+  params: { badgeLabel: string; railLeftX: number; y: number; canvasHeight: number; color: string },
 ): void {
-  const { startLabel, badgeLabel, railCenterX, y, color } = params;
+  const { badgeLabel, railLeftX, y, canvasHeight, color } = params;
   ctx.save();
   ctx.textBaseline = 'middle';
-  ctx.font = `600 12px ${FONT_FAMILY}`;
-  const labelHeight = 24;
-  const labelWidth = ctx.measureText(startLabel).width + 20;
-  const labelX = railCenterX - labelWidth / 2;
-  const labelTop = Math.max(INDICATOR_EDGE_MARGIN, y - labelHeight / 2);
-  const labelCenterY = labelTop + labelHeight / 2;
-  ctx.fillStyle = color;
-  roundedRect(ctx, labelX, labelTop, labelWidth, labelHeight, labelHeight / 2);
-  ctx.fill();
-  ctx.fillStyle = INDICATOR_TEXT_COLOR;
-  ctx.textAlign = 'center';
-  ctx.fillText(startLabel, railCenterX, labelCenterY + 0.5);
-
   ctx.font = `600 14px ${FONT_FAMILY}`;
   const badgeHeight = 30;
   const iconSize = 16;
   const badgeWidth = ctx.measureText(badgeLabel).width + iconSize + 36;
-  const badgeX = Math.max(INDICATOR_EDGE_MARGIN, labelX - 4 - badgeWidth);
-  const badgeTop = Math.max(INDICATOR_EDGE_MARGIN, y - badgeHeight / 2);
+  const badgeX = Math.max(INDICATOR_EDGE_MARGIN, railLeftX - 4 - badgeWidth);
+  const maxBadgeTop = Math.max(INDICATOR_EDGE_MARGIN, canvasHeight - INDICATOR_EDGE_MARGIN - badgeHeight);
+  const badgeTop = Math.max(INDICATOR_EDGE_MARGIN, Math.min(maxBadgeTop, y - badgeHeight / 2));
   const badgeCenterY = badgeTop + badgeHeight / 2;
   ctx.fillStyle = color;
   roundedRect(ctx, badgeX, badgeTop, badgeWidth, badgeHeight, 8);
@@ -818,13 +806,33 @@ export function TimetableCanvasBoard({
       const { rightPaneRect } = geometry;
       if (indicatorY >= rightPaneRect.y && indicatorY <= rightPaneRect.y + rightPaneRect.height) {
         drawDropTimeIndicator(ctx, {
-          startLabel: formatMinutesAsTime(snappedStart),
           badgeLabel: formatDropTimeBadge(
             { startMinutes: snappedStart, durationMinutes: clampedDuration },
             labels.timetable_record_minutes_chip,
           ),
-          railCenterX: rightPaneRect.x + HOUR_RAIL_WIDTH / 2,
+          railLeftX: rightPaneRect.x,
           y: indicatorY,
+          canvasHeight: currentSize.height,
+          color: theme.primary,
+        });
+      }
+    }
+
+    if (pointerState.phase === 'resizing' && visibleSlots[String(pointerState.issueId)]) {
+      const { startMinutes } = pointerState;
+      const durationMinutes = pointerState.previewDurationMinutes;
+      const endMinutes = startMinutes + durationMinutes;
+      const indicatorY = minutesToTimelineY(endMinutes, timelineRange) - scrollRef.current.right;
+      const { rightPaneRect } = geometry;
+      if (indicatorY >= rightPaneRect.y && indicatorY <= rightPaneRect.y + rightPaneRect.height) {
+        drawDropTimeIndicator(ctx, {
+          badgeLabel: formatDropTimeBadge(
+            { startMinutes, durationMinutes },
+            labels.timetable_record_minutes_chip,
+          ),
+          railLeftX: rightPaneRect.x,
+          y: indicatorY,
+          canvasHeight: currentSize.height,
           color: theme.primary,
         });
       }
@@ -1100,6 +1108,7 @@ export function TimetableCanvasBoard({
         startMinutes: hit.startMinutes,
         initialDurationMinutes: hit.durationMinutes,
       });
+      setIsDragging(true);
       event.currentTarget.setPointerCapture?.(event.pointerId);
       applyCursor('ns-resize');
       scheduleDraw();
@@ -1192,7 +1201,7 @@ export function TimetableCanvasBoard({
         timelineRange,
       );
       pointerRef.current = nextPointer;
-      setIsDragging(nextPointer.phase === 'dragging');
+      setIsDragging(nextPointer.phase === 'dragging' || nextPointer.phase === 'resizing');
       applyCursor(getTimetableCursor(nextPointer.phase));
       if (nextPointer.phase === 'resizing_pane') {
         onPreviewLeftPaneWidth?.(nextPointer.previewWidth);

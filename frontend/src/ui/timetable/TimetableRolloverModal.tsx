@@ -84,7 +84,7 @@ export function TimetableRolloverModal({
 
         <p className="rk-timetable-rollover-note">{note}</p>
 
-        <div className="rk-modal-actions">
+        <div className="rk-modal-actions rk-timetable-rollover-actions">
           <button type="button" className="rk-btn" onClick={onDiscard}>
             {discardLabel}
           </button>

@@ -563,7 +563,7 @@ describe('TimetableCanvasBoard', () => {
     }
   });
 
-  it('draws the snapped start label and range badge while dragging over the timeline, and clears them on Escape', () => {
+  it('draws only the period badge (without the duplicate HH:mm pill) while dragging over the timeline, and clears it on Escape', () => {
     const raf = installRafQueue();
     try {
       renderBoard({ snapMinutes: 1 });
@@ -574,17 +574,74 @@ describe('TimetableCanvasBoard', () => {
       fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 160 });
       raf.flush();
 
-      expect(spy.drawnTexts.filter((t) => t === '09:52')).toHaveLength(1);
+      expect(spy.drawnTexts.filter((t) => t === '09:52')).toHaveLength(0);
       expect(spy.drawnTexts).toContain('09:52 – 10:22 (30m)');
       const badgeFill = spy.textFills.find((t) => t.text === '09:52 – 10:22 (30m)');
       expect(badgeFill?.fillStyle).toBe('#ffffff');
-      const badgeIndex = spy.drawnTexts.indexOf('09:52 – 10:22 (30m)');
-      expect(spy.drawnTexts.indexOf('09:52')).toBeLessThan(badgeIndex);
 
       fireEvent.keyDown(window, { key: 'Escape' });
       spy.drawnTexts.length = 0;
       raf.flush();
       expect(spy.drawnTexts.filter((t) => t.includes(' – '))).toHaveLength(0);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('draws and updates the period badge while resizing a slot from its bottom handle and clears it on release', () => {
+    const raf = installRafQueue();
+    try {
+      const { props } = renderBoard({
+        snapMinutes: 1,
+        dailyState: makeDailyState({
+          '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+        }),
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      // Slot 10 (600–660) resize handle sits at y=184..192.
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 460, clientY: 188, button: 0 });
+      expect(canvas.classList.contains('is-dragging')).toBe(true);
+      spy.drawnTexts.length = 0;
+      spy.textFills.length = 0;
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 460, clientY: 233 });
+      raf.flush();
+
+      expect(spy.drawnTexts).toContain('10:00 – 11:30 (90m)');
+      expect(spy.textFills.find((t) => t.text === '10:00 – 11:30 (90m)')?.fillStyle).toBe('#ffffff');
+
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 460, clientY: 233 });
+      expect(canvas.classList.contains('is-dragging')).toBe(false);
+      expect(props.onResizeSlot).toHaveBeenCalledWith(10, 90);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('clears the resize period badge and is-dragging class on Escape without resizing', () => {
+    const raf = installRafQueue();
+    try {
+      const { props } = renderBoard({
+        snapMinutes: 1,
+        dailyState: makeDailyState({
+          '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 },
+        }),
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 460, clientY: 188, button: 0 });
+      spy.drawnTexts.length = 0;
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 460, clientY: 233 });
+      raf.flush();
+      expect(spy.drawnTexts).toContain('10:00 – 11:30 (90m)');
+      expect(canvas.classList.contains('is-dragging')).toBe(true);
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      spy.drawnTexts.length = 0;
+      raf.flush();
+      expect(canvas.classList.contains('is-dragging')).toBe(false);
+      expect(spy.drawnTexts.filter((t) => t.includes(' – '))).toHaveLength(0);
+      expect(props.onResizeSlot).not.toHaveBeenCalled();
     } finally {
       raf.restore();
     }

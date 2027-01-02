@@ -404,4 +404,25 @@ describe('TimetableSettingsModal', () => {
     expect((screen.getByLabelText('Auto-shift subsequent slots on interruption') as HTMLInputElement).checked).toBe(false);
     remount.unmount();
   });
+
+  it('groups basic settings into four subsections', async () => {
+    renderWithQueryClient(true, vi.fn());
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    expect(screen.getByRole('region', { name: 'Interruption & Time Entry' }).textContent).toContain('受け皿チケットID');
+    expect(screen.getByRole('region', { name: 'Status Transitions' }).textContent).toContain('開始時ステータス');
+    expect(screen.getByRole('region', { name: 'Left Pane Display' }).textContent).toContain('左ペイン対象列 (1〜2列)');
+    expect(screen.getByRole('region', { name: 'Timeline' }).textContent).toContain('Snap step');
+  });
+
+  it('places timeline range selects inline inside the scrollable body with a fixed footer', async () => {
+    renderWithQueryClient(true, vi.fn());
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const startSelect = screen.getByLabelText('Timeline start');
+    const endSelect = screen.getByLabelText('Timeline end');
+    expect(startSelect.closest('.rk-timetable-settings-range')).toBe(endSelect.closest('.rk-timetable-settings-range'));
+    expect(startSelect.closest('.rk-timetable-settings-body')?.contains(endSelect)).toBe(true);
+    expect(screen.getByRole('button', { name: '保存' }).closest('.rk-timetable-settings-footer')?.className).toContain('rk-modal-actions');
+  });
 });
