@@ -9,7 +9,14 @@ import {
 import { requestBrowserNotificationPermission } from '../../infrastructure/runtime/browserNotification';
 import { subscribeSecondClock } from '../../infrastructure/runtime/clock';
 import { readTimetableDailyState } from '../../infrastructure/storage/timetableStorage';
-import { minutesToRedmineHours, resolveTimelineRange, roundUpToFiveMinutes } from '../../model/timetable/domain';
+import {
+  minutesToRedmineHours,
+  placeHeavyInterruptSlot,
+  resolveTimelineRange,
+  roundUpToFiveMinutes,
+  type PlaceHeavyInterruptSlotResult,
+} from '../../model/timetable/domain';
+import { getLocalMinutesOfDay } from '../../model/timetable/notifications';
 import type { RetryQueueEntry } from '../../model/timetable/retryQueue';
 import { isDuplicateSubmission, pauseRolloverTimer } from '../../model/timetable/rollover';
 import {
@@ -340,10 +347,41 @@ export function useTimetableFocusTimer({
           return false;
         }
         const createdIssue = response.issue;
-        setFeedback(null);
         onIssueCreated?.(createdIssue);
         onPrependExtraIssue?.(createdIssue.id);
-        updateDailyState((prev, now) => startHeavyInterruption(prev, createdIssue.id, now));
+        let placementReason: PlaceHeavyInterruptSlotResult['reason'];
+        updateDailyState((prev, now) => {
+          const withTimer = startHeavyInterruption(prev, createdIssue.id, now);
+          const placement = placeHeavyInterruptSlot(
+            withTimer,
+            createdIssue.id,
+            getLocalMinutesOfDay(now),
+            now,
+            {
+              snapMinutes: settings.snapMinutes,
+              durationMinutes: settings.defaultSlotDurationMinutes,
+              autoShift: settings.autoShiftOnHeavyInterrupt,
+              range: resolveTimelineRange(settings),
+            },
+          );
+          placementReason = placement.reason;
+          return placement.state;
+        });
+        if (placementReason === 'shift_overflow') {
+          setFeedback({
+            kind: 'warning',
+            message: labels.timetable_heavy_place_overflow
+              ?? 'Created the interruption issue and started the timer, but could not place it on the timeline because shifting subsequent slots would exceed the timeline end.',
+          });
+        } else if (placementReason === 'out_of_range') {
+          setFeedback({
+            kind: 'warning',
+            message: labels.timetable_heavy_place_out_of_range
+              ?? 'Created the interruption issue and started the timer, but the current time is outside the configured timeline range.',
+          });
+        } else {
+          setFeedback(null);
+        }
         return true;
       } catch (caught: unknown) {
         const message = isHttpError(caught)
@@ -359,9 +397,12 @@ export function useTimetableFocusTimer({
     [
       dataUrl,
       labels.timetable_heavy_create_failed,
+      labels.timetable_heavy_place_out_of_range,
+      labels.timetable_heavy_place_overflow,
       onCreateIssue,
       onIssueCreated,
       onPrependExtraIssue,
+      settings,
       updateDailyState,
       warnWorkTimerActive,
       workTimerActive,

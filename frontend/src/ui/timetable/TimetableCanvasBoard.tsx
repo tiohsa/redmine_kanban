@@ -3,6 +3,7 @@ import { useCanvasLifecycle } from '../../application/runtime/useCanvasLifecycle
 import type { BoardData, BoardIssueEntity, Issue, Subtask } from '../../model/board/types';
 import { buildTrackerCatalog } from '../../model/issue/issue';
 import {
+  DEFAULT_SLOT_DURATION_MINUTES,
   DEFAULT_TIMELINE_SNAP_MINUTES,
   TIMELINE_START_MINUTES,
 } from '../../model/timetable/defaults';
@@ -10,6 +11,7 @@ import {
   DEFAULT_TIMELINE_RANGE,
   filterBandsWithinRange,
   filterSlotsWithinRange,
+  resolveDefaultSlotDurationMinutes,
   resolveSnapMinutes,
 } from '../../model/timetable/domain';
 import {
@@ -98,35 +100,39 @@ function drawDropTimeIndicator(
   const labelHeight = 24;
   const labelWidth = ctx.measureText(startLabel).width + 20;
   const labelX = railCenterX - labelWidth / 2;
+  const labelTop = Math.max(INDICATOR_EDGE_MARGIN, y - labelHeight / 2);
+  const labelCenterY = labelTop + labelHeight / 2;
   ctx.fillStyle = color;
-  roundedRect(ctx, labelX, y - labelHeight / 2, labelWidth, labelHeight, labelHeight / 2);
+  roundedRect(ctx, labelX, labelTop, labelWidth, labelHeight, labelHeight / 2);
   ctx.fill();
   ctx.fillStyle = INDICATOR_TEXT_COLOR;
   ctx.textAlign = 'center';
-  ctx.fillText(startLabel, railCenterX, y + 0.5);
+  ctx.fillText(startLabel, railCenterX, labelCenterY + 0.5);
 
   ctx.font = `600 14px ${FONT_FAMILY}`;
   const badgeHeight = 30;
   const iconSize = 16;
   const badgeWidth = ctx.measureText(badgeLabel).width + iconSize + 36;
   const badgeX = Math.max(INDICATOR_EDGE_MARGIN, labelX - 4 - badgeWidth);
+  const badgeTop = Math.max(INDICATOR_EDGE_MARGIN, y - badgeHeight / 2);
+  const badgeCenterY = badgeTop + badgeHeight / 2;
   ctx.fillStyle = color;
-  roundedRect(ctx, badgeX, y - badgeHeight / 2, badgeWidth, badgeHeight, 8);
+  roundedRect(ctx, badgeX, badgeTop, badgeWidth, badgeHeight, 8);
   ctx.fill();
 
   const iconX = badgeX + 12 + iconSize / 2;
   ctx.strokeStyle = INDICATOR_TEXT_COLOR;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(iconX, y, iconSize / 2, 0, Math.PI * 2);
-  ctx.moveTo(iconX, y - 4);
-  ctx.lineTo(iconX, y);
-  ctx.lineTo(iconX + 3, y + 2);
+  ctx.arc(iconX, badgeCenterY, iconSize / 2, 0, Math.PI * 2);
+  ctx.moveTo(iconX, badgeCenterY - 4);
+  ctx.lineTo(iconX, badgeCenterY);
+  ctx.lineTo(iconX + 3, badgeCenterY + 2);
   ctx.stroke();
 
   ctx.fillStyle = INDICATOR_TEXT_COLOR;
   ctx.textAlign = 'left';
-  ctx.fillText(badgeLabel, badgeX + 12 + iconSize + 8, y + 0.5);
+  ctx.fillText(badgeLabel, badgeX + 12 + iconSize + 8, badgeCenterY + 0.5);
   ctx.restore();
 }
 
@@ -152,6 +158,7 @@ type Props = {
   cardDisplayMode?: CardDisplayMode;
   colorTheme?: KanbanColorTheme;
   snapMinutes?: number;
+  defaultSlotDurationMinutes?: number;
   timelineRange?: TimelineRange;
   onToggleSubtasks: (issueId: number) => void;
   onPlaceOrMoveSlot: (issueId: number, startMinutes: number, durationMinutes?: number) => void;
@@ -262,6 +269,7 @@ export function TimetableCanvasBoard({
   cardDisplayMode = 'standard',
   colorTheme = 'light',
   snapMinutes = DEFAULT_TIMELINE_SNAP_MINUTES,
+  defaultSlotDurationMinutes = DEFAULT_SLOT_DURATION_MINUTES,
   timelineRange = DEFAULT_TIMELINE_RANGE,
   onToggleSubtasks,
   onPlaceOrMoveSlot,
@@ -288,6 +296,7 @@ export function TimetableCanvasBoard({
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const cursorRef = useRef<TimetableCursor>('default');
   const [cursor, setCursor] = useState<TimetableCursor>('default');
+  const [isDragging, setIsDragging] = useState(false);
   const [measuredCanvasWidth, setMeasuredCanvasWidth] = useState<number | undefined>(undefined);
   const leftTopInset = leftPaneHeader ? LEFT_PANE_HEADER_HEIGHT : 0;
 
@@ -890,6 +899,7 @@ export function TimetableCanvasBoard({
       onPreviewLeftPaneWidth?.(null);
     }
     pointerRef.current = cancelTimetablePointer(pointerRef.current);
+    setIsDragging(false);
     applyCursor('default');
     scheduleDrawRef.current();
   }, [applyCursor, onPreviewLeftPaneWidth]);
@@ -1093,7 +1103,7 @@ export function TimetableCanvasBoard({
           x: point.x - hit.body.x,
           y: point.y + scrollRef.current.left - hit.body.y,
         },
-        durationMinutes: existing?.durationMinutes,
+        durationMinutes: existing?.durationMinutes ?? resolveDefaultSlotDurationMinutes(defaultSlotDurationMinutes),
       });
       event.currentTarget.setPointerCapture?.(event.pointerId);
       applyCursor('move');
@@ -1169,6 +1179,7 @@ export function TimetableCanvasBoard({
         timelineRange,
       );
       pointerRef.current = nextPointer;
+      setIsDragging(nextPointer.phase === 'dragging');
       applyCursor(getTimetableCursor(nextPointer.phase));
       if (nextPointer.phase === 'resizing_pane') {
         onPreviewLeftPaneWidth?.(nextPointer.previewWidth);
@@ -1195,6 +1206,7 @@ export function TimetableCanvasBoard({
     if (active.phase === 'idle' || active.pointerId !== event.pointerId) return;
     const { nextState, action } = finishTimetablePointer(active);
     pointerRef.current = nextState;
+    setIsDragging(false);
     releasePointerCaptureIfHeld(event.currentTarget, event.pointerId);
     const point = toLocalPoint(event);
     lastPointerRef.current = point;
@@ -1209,7 +1221,8 @@ export function TimetableCanvasBoard({
         onView?.(hit.issueId);
       }
     } else if (action.kind === 'place_or_move') {
-      onPlaceOrMoveSlot(action.issueId, action.startMinutes, action.durationMinutes);
+      const clampedDuration = Math.min(action.durationMinutes, timelineRange.endMinutes - action.startMinutes);
+      onPlaceOrMoveSlot(action.issueId, action.startMinutes, clampedDuration);
     } else if (action.kind === 'remove_slot') {
       onRemoveSlot(action.issueId);
     } else if (action.kind === 'resize') {
@@ -1224,6 +1237,7 @@ export function TimetableCanvasBoard({
       onPreviewLeftPaneWidth?.(null);
     }
     pointerRef.current = cancelTimetablePointer(active);
+    setIsDragging(false);
     releasePointerCaptureIfHeld(event.currentTarget, event.pointerId);
     applyCursor('default');
     scheduleDraw();
@@ -1423,7 +1437,7 @@ export function TimetableCanvasBoard({
       ) : null}
       <canvas
         ref={canvasRef}
-        className="rk-timetable-canvas"
+        className={isDragging ? 'rk-timetable-canvas is-dragging' : 'rk-timetable-canvas'}
         data-testid="timetable-canvas"
         style={{ cursor }}
         onPointerEnter={handlePointerEnter}

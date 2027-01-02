@@ -2,6 +2,7 @@ export const TIMETABLE_SCHEMA_VERSION = 1 as const;
 
 export type TimetableTimerMode = 'idle' | 'focus' | 'light_interruption' | 'heavy_interruption';
 export type TimetableSnapMinutes = 1 | 5 | 10 | 15;
+export type TimetableDefaultSlotDurationMinutes = 15 | 20 | 30 | 45 | 60;
 
 export type TimetableSlot = {
   issueId: number;
@@ -44,6 +45,8 @@ export type TimetableSettings = {
   targetStatusIds: number[];
   leftPaneWidth?: number;
   snapMinutes?: TimetableSnapMinutes;
+  defaultSlotDurationMinutes?: TimetableDefaultSlotDurationMinutes;
+  autoShiftOnHeavyInterrupt?: boolean;
   timelineStartMinutes?: number;
   timelineEndMinutes?: number;
   heavyInterruptTemplates?: HeavyInterruptTemplate[];

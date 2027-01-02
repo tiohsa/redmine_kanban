@@ -19,6 +19,7 @@ import {
   prependExtraIssueId,
   removeSlot,
   resizeSlot,
+  resolveDefaultSlotDurationMinutes,
   shouldAcceptIncomingState,
 } from '../../model/timetable/domain';
 import { resetStateForToday } from '../../model/timetable/rollover';
@@ -29,6 +30,7 @@ type UseTimetableDailyStateOptions = {
   userId: number;
   today: string;
   snapMinutes?: number;
+  defaultSlotDurationMinutes?: number;
   timelineRange?: TimelineRange;
 };
 
@@ -56,6 +58,7 @@ export function useTimetableDailyState({
   userId,
   today,
   snapMinutes = DEFAULT_TIMELINE_SNAP_MINUTES,
+  defaultSlotDurationMinutes = DEFAULT_SLOT_DURATION_MINUTES,
   timelineRange = DEFAULT_TIMELINE_RANGE,
 }: UseTimetableDailyStateOptions) {
   const storageKey = useMemo(() => timetableDailyStorageKey(dataUrl, userId), [dataUrl, userId]);
@@ -173,11 +176,12 @@ export function useTimetableDailyState({
   }, [today, updateState]);
 
   const placeOrMove = useCallback(
-    (issueId: number, startMinutes: number, durationMinutes: number = DEFAULT_SLOT_DURATION_MINUTES) => {
+    (issueId: number, startMinutes: number, durationMinutes?: number) => {
       requestBrowserNotificationPermission();
-      updateState((current, now) => placeOrMoveSlot(current, issueId, startMinutes, durationMinutes, now, snapMinutes, timelineRange));
+      const resolvedDuration = durationMinutes ?? resolveDefaultSlotDurationMinutes(defaultSlotDurationMinutes);
+      updateState((current, now) => placeOrMoveSlot(current, issueId, startMinutes, resolvedDuration, now, snapMinutes, timelineRange));
     },
-    [snapMinutes, timelineRange, updateState],
+    [defaultSlotDurationMinutes, snapMinutes, timelineRange, updateState],
   );
 
   const resize = useCallback(

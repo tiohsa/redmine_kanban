@@ -13,16 +13,22 @@ import {
   countSlotsOutsideRange,
   detectOverlappingIssueIds,
   filterSlotsWithinRange,
+  floorToSlotStep,
   minutesToRedmineHours,
   needsRolloverConfirmation,
+  parseAutoShiftOnHeavyInterrupt,
   parseTimetableDailyState,
   parseTimetableSettings,
   parseSnapMinutes,
+  parseDefaultSlotDurationMinutes,
   parseTimelineRange,
+  placeHeavyInterruptSlot,
   placeOrMoveSlot,
   prependExtraIssueId,
   removeSlot,
   resizeSlot,
+  resolveAutoShiftOnHeavyInterrupt,
+  resolveDefaultSlotDurationMinutes,
   resolveDefaultTargetStatusIds,
   resolveEffectiveFixedBands,
   resolveLeftPaneWidth,
@@ -144,6 +150,43 @@ describe('timetable rounding and snapping', () => {
     );
     expect(parsedInvalid.snapMinutes).toBeUndefined();
   });
+
+  it('parses and resolves defaultSlotDurationMinutes with safe fallback to 30', () => {
+    expect(parseDefaultSlotDurationMinutes(15)).toBe(15);
+    expect(parseDefaultSlotDurationMinutes(20)).toBe(20);
+    expect(parseDefaultSlotDurationMinutes(30)).toBe(30);
+    expect(parseDefaultSlotDurationMinutes(45)).toBe(45);
+    expect(parseDefaultSlotDurationMinutes(60)).toBe(60);
+    expect(parseDefaultSlotDurationMinutes(0)).toBeUndefined();
+    expect(parseDefaultSlotDurationMinutes(10)).toBeUndefined();
+    expect(parseDefaultSlotDurationMinutes(25)).toBeUndefined();
+    expect(parseDefaultSlotDurationMinutes(90)).toBeUndefined();
+    expect(parseDefaultSlotDurationMinutes('20')).toBeUndefined();
+    expect(parseDefaultSlotDurationMinutes(Number.NaN)).toBeUndefined();
+    expect(parseDefaultSlotDurationMinutes(undefined)).toBeUndefined();
+    expect(resolveDefaultSlotDurationMinutes(undefined)).toBe(30);
+    expect(resolveDefaultSlotDurationMinutes(25)).toBe(30);
+    expect(resolveDefaultSlotDurationMinutes(20)).toBe(20);
+
+    const parsedValid = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 10, targetStatusIds: [1], defaultSlotDurationMinutes: 20 }),
+      statuses,
+    );
+    expect(parsedValid.defaultSlotDurationMinutes).toBe(20);
+
+    const parsedInvalid = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 10, targetStatusIds: [1], defaultSlotDurationMinutes: 25 }),
+      statuses,
+    );
+    expect(parsedInvalid.defaultSlotDurationMinutes).toBeUndefined();
+
+    const parsedLegacy = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 10, targetStatusIds: [1] }),
+      statuses,
+    );
+    expect(parsedLegacy.defaultSlotDurationMinutes).toBeUndefined();
+    expect(resolveDefaultSlotDurationMinutes(parsedLegacy.defaultSlotDurationMinutes)).toBe(30);
+  });
 });
 
 describe('timeline range settings', () => {
@@ -232,7 +275,7 @@ describe('timetable slot manipulation and overlap detection', () => {
 
     const placedDefault = placeOrMoveSlot(base, 10, 547, 44, 200);
     expect(placedDefault.slots).toEqual({
-      '10': { issueId: 10, startMinutes: TIMELINE_START_MINUTES, durationMinutes: 45 },
+      '10': { issueId: 10, startMinutes: TIMELINE_START_MINUTES, durationMinutes: 44 },
     });
 
     const moved = placeOrMoveSlot(placed1m, 10, 1075, 60, 300, 1);
@@ -244,6 +287,42 @@ describe('timetable slot manipulation and overlap detection', () => {
     });
     expect(moved.dailyLogs).toEqual(base.dailyLogs);
     expect(moved.updatedAt).toBe(300);
+  });
+
+  it('preserves non-multiple durationMinutes on placement and move while snapping startMinutes', () => {
+    const base = createEmptyTimetableDailyState('2026-05-01', 100);
+
+    const placed20 = placeOrMoveSlot(base, 10, 600, 20, 110, 15);
+    expect(placed20.slots['10']).toEqual({ issueId: 10, startMinutes: 600, durationMinutes: 20 });
+
+    const placed45At10 = placeOrMoveSlot(base, 11, 606, 45, 120, 10);
+    expect(placed45At10.slots['11']).toEqual({ issueId: 11, startMinutes: 610, durationMinutes: 45 });
+
+    const placed15At10 = placeOrMoveSlot(base, 12, 604, 15, 130, 10);
+    expect(placed15At10.slots['12']).toEqual({ issueId: 12, startMinutes: 600, durationMinutes: 15 });
+
+    const moved20 = placeOrMoveSlot(placed20, 10, 667, 20, 140, 15);
+    expect(moved20.slots['10']).toEqual({ issueId: 10, startMinutes: 660, durationMinutes: 20 });
+  });
+
+  it('clamps and normalizes durationMinutes bounds, fractional values, and non-finite inputs on placement', () => {
+    const base = createEmptyTimetableDailyState('2026-05-01', 100);
+    const range = { startMinutes: 540, endMinutes: 1080 };
+
+    const endClamped = placeOrMoveSlot(base, 1, 1065, 20, 110, 15, range);
+    expect(endClamped.slots['1']).toEqual({ issueId: 1, startMinutes: 1065, durationMinutes: 15 });
+
+    const minClamped = placeOrMoveSlot(base, 2, 600, 5, 120, 15, range);
+    expect(minClamped.slots['2']).toEqual({ issueId: 2, startMinutes: 600, durationMinutes: 15 });
+
+    const rounded = placeOrMoveSlot(base, 3, 600, 31.2, 130, 15, range);
+    expect(rounded.slots['3']).toEqual({ issueId: 3, startMinutes: 600, durationMinutes: 31 });
+
+    const nanFallback = placeOrMoveSlot(base, 4, 600, Number.NaN, 140, 15, range);
+    expect(nanFallback.slots['4']).toEqual({ issueId: 4, startMinutes: 600, durationMinutes: 30 });
+
+    const infFallback = placeOrMoveSlot(base, 5, 600, Number.POSITIVE_INFINITY, 150, 15, range);
+    expect(infFallback.slots['5']).toEqual({ issueId: 5, startMinutes: 600, durationMinutes: 30 });
   });
 
   it('resizes slots with configurable snap step, minimum 15, and end-of-day clamp', () => {
@@ -563,5 +642,147 @@ describe('timetable rollover, staleness, and tolerant parsers', () => {
       { index: 2, code: 'invalid_range' },
       { index: 3, code: 'invalid_range' },
     ]);
+  });
+});
+
+describe('heavy interruption auto-shift settings and placement', () => {
+  it('parses and resolves autoShiftOnHeavyInterrupt with safe fallback to true', () => {
+    expect(parseAutoShiftOnHeavyInterrupt(true)).toBe(true);
+    expect(parseAutoShiftOnHeavyInterrupt(false)).toBe(false);
+    expect(parseAutoShiftOnHeavyInterrupt('true')).toBeUndefined();
+    expect(parseAutoShiftOnHeavyInterrupt(1)).toBeUndefined();
+    expect(parseAutoShiftOnHeavyInterrupt(undefined)).toBeUndefined();
+    expect(resolveAutoShiftOnHeavyInterrupt(undefined)).toBe(true);
+    expect(resolveAutoShiftOnHeavyInterrupt(false)).toBe(false);
+
+    const parsedFalse = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 10, targetStatusIds: [1], autoShiftOnHeavyInterrupt: false }),
+      statuses,
+    );
+    expect(parsedFalse.autoShiftOnHeavyInterrupt).toBe(false);
+
+    const parsedInvalid = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 10, targetStatusIds: [1], autoShiftOnHeavyInterrupt: 'no' }),
+      statuses,
+    );
+    expect(parsedInvalid.autoShiftOnHeavyInterrupt).toBeUndefined();
+    expect(resolveAutoShiftOnHeavyInterrupt(parsedInvalid.autoShiftOnHeavyInterrupt)).toBe(true);
+
+    const parsedLegacy = parseTimetableSettings(
+      JSON.stringify({ version: 1, updatedAt: 10, targetStatusIds: [1] }),
+      statuses,
+    );
+    expect(parsedLegacy.autoShiftOnHeavyInterrupt).toBeUndefined();
+    expect(resolveAutoShiftOnHeavyInterrupt(parsedLegacy.autoShiftOnHeavyInterrupt)).toBe(true);
+  });
+
+  it('floors local minutes to the configured snap step', () => {
+    expect(floorToSlotStep(614, 15)).toBe(600);
+    expect(floorToSlotStep(615, 15)).toBe(615);
+    expect(floorToSlotStep(614, 5)).toBe(610);
+    expect(floorToSlotStep(614, 1)).toBe(614);
+  });
+
+  it('places a heavy interruption at the floored current time on an empty timeline', () => {
+    const base = createEmptyTimetableDailyState('2026-05-01', 10);
+    const result = placeHeavyInterruptSlot(base, 501, 614, 20, {
+      snapMinutes: 15,
+      durationMinutes: 30,
+      autoShift: true,
+    });
+
+    expect(result.placed).toBe(true);
+    expect(result.reason).toBeUndefined();
+    expect(result.state.slots['501']).toEqual({ issueId: 501, startMinutes: 600, durationMinutes: 30 });
+  });
+
+  it('cascades only overlapping slots starting at or after the interruption when autoShift is enabled', () => {
+    const base: TimetableDailyState = {
+      ...createEmptyTimetableDailyState('2026-05-01', 10),
+      slots: {
+        '1': { issueId: 1, startMinutes: 570, durationMinutes: 45 },
+        '2': { issueId: 2, startMinutes: 600, durationMinutes: 30 },
+        '3': { issueId: 3, startMinutes: 600, durationMinutes: 15 },
+        '4': { issueId: 4, startMinutes: 630, durationMinutes: 30 },
+        '5': { issueId: 5, startMinutes: 720, durationMinutes: 30 },
+      },
+    };
+
+    const result = placeHeavyInterruptSlot(base, 501, 614, 20, {
+      snapMinutes: 15,
+      durationMinutes: 30,
+      autoShift: true,
+    });
+
+    expect(result.placed).toBe(true);
+    expect(result.state.slots).toEqual({
+      '1': { issueId: 1, startMinutes: 570, durationMinutes: 45 },
+      '501': { issueId: 501, startMinutes: 600, durationMinutes: 30 },
+      '2': { issueId: 2, startMinutes: 630, durationMinutes: 30 },
+      '3': { issueId: 3, startMinutes: 660, durationMinutes: 15 },
+      '4': { issueId: 4, startMinutes: 675, durationMinutes: 30 },
+      '5': { issueId: 5, startMinutes: 720, durationMinutes: 30 },
+    });
+  });
+
+  it('places overlapping at the current time without shifting existing slots when autoShift is disabled', () => {
+    const base: TimetableDailyState = {
+      ...createEmptyTimetableDailyState('2026-05-01', 10),
+      slots: {
+        '2': { issueId: 2, startMinutes: 600, durationMinutes: 30 },
+      },
+    };
+
+    const result = placeHeavyInterruptSlot(base, 501, 614, 20, {
+      snapMinutes: 15,
+      durationMinutes: 30,
+      autoShift: false,
+    });
+
+    expect(result.placed).toBe(true);
+    expect(result.state.slots).toEqual({
+      '2': { issueId: 2, startMinutes: 600, durationMinutes: 30 },
+      '501': { issueId: 501, startMinutes: 600, durationMinutes: 30 },
+    });
+  });
+
+  it('returns shift_overflow without mutating state when cascading shift exceeds the timeline end', () => {
+    const base: TimetableDailyState = {
+      ...createEmptyTimetableDailyState('2026-05-01', 10),
+      slots: {
+        '10': { issueId: 10, startMinutes: 1050, durationMinutes: 30 },
+      },
+    };
+
+    const result = placeHeavyInterruptSlot(base, 501, 1050, 20, {
+      snapMinutes: 15,
+      durationMinutes: 30,
+      autoShift: true,
+      range: { startMinutes: 540, endMinutes: 1080 },
+    });
+
+    expect(result.placed).toBe(false);
+    expect(result.reason).toBe('shift_overflow');
+    expect(result.state).toBe(base);
+    expect(result.state.slots['501']).toBeUndefined();
+  });
+
+  it('returns out_of_range without mutating state when floored current time or its end is outside the range', () => {
+    const base = createEmptyTimetableDailyState('2026-05-01', 10);
+    const early = placeHeavyInterruptSlot(base, 501, 535, 20, {
+      snapMinutes: 15,
+      durationMinutes: 30,
+      autoShift: true,
+      range: { startMinutes: 540, endMinutes: 1080 },
+    });
+    const late = placeHeavyInterruptSlot(base, 502, 1065, 20, {
+      snapMinutes: 15,
+      durationMinutes: 30,
+      autoShift: true,
+      range: { startMinutes: 540, endMinutes: 1080 },
+    });
+
+    expect(early).toEqual({ state: base, placed: false, reason: 'out_of_range' });
+    expect(late).toEqual({ state: base, placed: false, reason: 'out_of_range' });
   });
 });

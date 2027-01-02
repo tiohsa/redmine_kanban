@@ -7,6 +7,7 @@ import {
   resolveOrderedTargetStatusIds,
   countSlotsOutsideRange,
   filterBandsWithinRange,
+  resolveDefaultSlotDurationMinutes,
   resolveSnapMinutes,
   resolveTimelineRange,
 } from '../../model/timetable/domain';
@@ -442,7 +443,7 @@ export function TimetableExecutionView({
                           className="rk-timetable-heavy-menu-item"
                           onClick={() => openHeavyTemplateInput(template)}
                         >
-                          <span>{template.name}</span>
+                          <span title={template.name}>{template.name}</span>
                         </button>
                       ))
                     )}
@@ -472,7 +473,9 @@ export function TimetableExecutionView({
         {activeHeavyTemplate ? (
           <div className="rk-timetable-heavy-inline" role="dialog" aria-label={activeHeavyTemplate.name}>
             <div className="rk-timetable-heavy-inline-head">
-              <span>{activeHeavyTemplate.name}</span>
+              <span className="rk-timetable-heavy-inline-title" title={activeHeavyTemplate.name}>
+                {activeHeavyTemplate.name}
+              </span>
               <button
                 type="button"
                 className="rk-timetable-slot-remove"
@@ -508,7 +511,7 @@ export function TimetableExecutionView({
               />
               <button
                 type="button"
-                className="rk-btn rk-btn-primary"
+                className="rk-btn rk-btn-primary rk-timetable-heavy-submit-btn"
                 disabled={heavyInterruptSubmitting || heavySubject.trim().length === 0}
                 onClick={() => { void submitHeavyInput(); }}
               >
@@ -595,6 +598,7 @@ export function TimetableExecutionView({
         cardDisplayMode={cardDisplayMode}
         colorTheme={colorTheme}
         snapMinutes={resolveSnapMinutes(settings.snapMinutes)}
+        defaultSlotDurationMinutes={resolveDefaultSlotDurationMinutes(settings.defaultSlotDurationMinutes)}
         timelineRange={timelineRange}
         onToggleSubtasks={toggleSubtasks}
         onPlaceOrMoveSlot={onPlaceOrMoveSlot}

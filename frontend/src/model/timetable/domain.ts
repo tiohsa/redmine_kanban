@@ -1,4 +1,5 @@
 import {
+  DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT,
   DEFAULT_LEFT_PANE_WIDTH_DOUBLE,
   DEFAULT_LEFT_PANE_WIDTH_SINGLE,
   DEFAULT_SLOT_DURATION_MINUTES,
@@ -11,6 +12,7 @@ import {
   MIN_TARGET_STATUSES,
   MIN_TIMELINE_PANE_WIDTH,
   MIN_TIMELINE_RANGE_MINUTES,
+  TIMELINE_DEFAULT_DURATION_OPTIONS,
   TIMELINE_END_MINUTES,
   TIMELINE_SNAP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
@@ -27,6 +29,7 @@ import {
   type TimelineRange,
   type TimetableDailyLog,
   type TimetableDailyState,
+  type TimetableDefaultSlotDurationMinutes,
   type TimetableSettings,
   type TimetableSlot,
   type TimetableSnapMinutes,
@@ -95,6 +98,29 @@ export function resolveSnapMinutes(snapMinutes: number | undefined): TimetableSn
   return parseSnapMinutes(snapMinutes) ?? DEFAULT_TIMELINE_SNAP_MINUTES;
 }
 
+export function parseDefaultSlotDurationMinutes(
+  value: unknown,
+): TimetableDefaultSlotDurationMinutes | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return undefined;
+  return (TIMELINE_DEFAULT_DURATION_OPTIONS as readonly number[]).includes(value)
+    ? (value as TimetableDefaultSlotDurationMinutes)
+    : undefined;
+}
+
+export function resolveDefaultSlotDurationMinutes(
+  durationMinutes: number | undefined,
+): TimetableDefaultSlotDurationMinutes {
+  return parseDefaultSlotDurationMinutes(durationMinutes) ?? DEFAULT_SLOT_DURATION_MINUTES;
+}
+
+export function parseAutoShiftOnHeavyInterrupt(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+export function resolveAutoShiftOnHeavyInterrupt(value: boolean | undefined): boolean {
+  return parseAutoShiftOnHeavyInterrupt(value) ?? DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT;
+}
+
 export const DEFAULT_TIMELINE_RANGE: TimelineRange = {
   startMinutes: TIMELINE_START_MINUTES,
   endMinutes: TIMELINE_END_MINUTES,
@@ -147,6 +173,83 @@ export function snapToSlotStep(
   return Math.round(minutes / step) * step;
 }
 
+export function floorToSlotStep(
+  minutes: number,
+  snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
+): number {
+  const step = resolveSnapMinutes(snapMinutes);
+  return Math.floor(minutes / step) * step;
+}
+
+export type PlaceHeavyInterruptSlotOptions = {
+  snapMinutes?: number;
+  durationMinutes?: number;
+  autoShift?: boolean;
+  range?: TimelineRange;
+};
+
+export type PlaceHeavyInterruptSlotResult = {
+  state: TimetableDailyState;
+  placed: boolean;
+  reason?: 'out_of_range' | 'shift_overflow';
+};
+
+export function placeHeavyInterruptSlot(
+  state: TimetableDailyState,
+  issueId: number,
+  localMinutes: number,
+  now: number,
+  options: PlaceHeavyInterruptSlotOptions = {},
+): PlaceHeavyInterruptSlotResult {
+  const range = options.range ?? DEFAULT_TIMELINE_RANGE;
+  const startMinutes = floorToSlotStep(localMinutes, options.snapMinutes);
+  const durationMinutes = resolveDefaultSlotDurationMinutes(options.durationMinutes);
+  const interruptEnd = startMinutes + durationMinutes;
+
+  if (startMinutes < range.startMinutes || interruptEnd > range.endMinutes) {
+    return { state, placed: false, reason: 'out_of_range' };
+  }
+
+  const nextSlots: Record<string, TimetableSlot> = { ...state.slots };
+  const autoShift = resolveAutoShiftOnHeavyInterrupt(options.autoShift);
+
+  if (autoShift) {
+    const candidates = Object.values(state.slots)
+      .filter((slot) => slot.issueId !== issueId && slot.startMinutes >= startMinutes)
+      .sort((a, b) => a.startMinutes - b.startMinutes || a.issueId - b.issueId);
+
+    let cursorEnd = interruptEnd;
+    for (const slot of candidates) {
+      if (slot.startMinutes >= cursorEnd) break;
+      const shiftedStart = cursorEnd;
+      const shiftedEnd = shiftedStart + slot.durationMinutes;
+      if (shiftedEnd > range.endMinutes) {
+        return { state, placed: false, reason: 'shift_overflow' };
+      }
+      nextSlots[String(slot.issueId)] = {
+        ...slot,
+        startMinutes: shiftedStart,
+      };
+      cursorEnd = shiftedEnd;
+    }
+  }
+
+  nextSlots[String(issueId)] = {
+    issueId,
+    startMinutes,
+    durationMinutes,
+  };
+
+  return {
+    state: {
+      ...state,
+      updatedAt: now,
+      slots: nextSlots,
+    },
+    placed: true,
+  };
+}
+
 export function placeOrMoveSlot(
   state: TimetableDailyState,
   issueId: number,
@@ -160,7 +263,7 @@ export function placeOrMoveSlot(
   const clampedStart = clamp(snapToSlotStep(startMinutes, snapMinutes), range.startMinutes, maxStart);
   const rawDuration = Number.isFinite(durationMinutes) ? durationMinutes : DEFAULT_SLOT_DURATION_MINUTES;
   const maxDuration = range.endMinutes - clampedStart;
-  const clampedDuration = clamp(snapToSlotStep(rawDuration, snapMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
+  const clampedDuration = clamp(Math.round(rawDuration), MIN_SLOT_DURATION_MINUTES, maxDuration);
 
   return {
     ...state,
@@ -523,6 +626,8 @@ export function parseTimetableSettings(
   const fixedBands = parseFixedBands(parsed.fixedBands, retainedBandBounds);
   const leftPaneWidth = parseLeftPaneWidth(parsed.leftPaneWidth);
   const snapMinutes = parseSnapMinutes(parsed.snapMinutes);
+  const defaultSlotDurationMinutes = parseDefaultSlotDurationMinutes(parsed.defaultSlotDurationMinutes);
+  const autoShiftOnHeavyInterrupt = parseAutoShiftOnHeavyInterrupt(parsed.autoShiftOnHeavyInterrupt);
 
   return {
     version: TIMETABLE_SCHEMA_VERSION,
@@ -534,6 +639,8 @@ export function parseTimetableSettings(
     targetStatusIds: normalizeTargetStatusIds(parsed.targetStatusIds, statuses),
     ...(leftPaneWidth !== undefined ? { leftPaneWidth } : {}),
     ...(snapMinutes !== undefined ? { snapMinutes } : {}),
+    ...(defaultSlotDurationMinutes !== undefined ? { defaultSlotDurationMinutes } : {}),
+    ...(autoShiftOnHeavyInterrupt !== undefined ? { autoShiftOnHeavyInterrupt } : {}),
     ...(timelineRange
       ? { timelineStartMinutes: timelineRange.startMinutes, timelineEndMinutes: timelineRange.endMinutes }
       : {}),

@@ -2702,6 +2702,7 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 .rk-timetable-pane-bar-left { position: absolute; top: 0; left: 0; z-index: 2; display: flex; align-items: center; gap: 8px; width: 320px; height: 44px; min-width: 0; padding: 0 12px; box-sizing: border-box; border-right: 1px solid var(--rk-border); border-bottom: 1px solid var(--rk-border-light); background: var(--rk-bg-surface); }
 .rk-timetable-canvas-host { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--rk-bg-main); }
 .rk-timetable-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.rk-timetable-canvas.is-dragging { position: relative; z-index: 3; }
 .rk-timetable-a11y-mirror { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; white-space: nowrap; pointer-events: none; }
 .rk-timetable-left-pane { display: flex; flex-direction: column; width: 320px; min-width: 300px; max-width: 340px; flex-shrink: 0; border-right: 1px solid var(--rk-border); background: var(--rk-bg-surface); min-height: 0; }
 .rk-timetable-pane-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--rk-border-light); min-height: 44px; flex-shrink: 0; }
@@ -2809,14 +2810,18 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 .rk-timetable-exec { position: relative; }
 
 .rk-timetable-heavy-menu-wrap { position: relative; }
-.rk-timetable-heavy-menu { position: absolute; top: 100%; right: 0; margin-top: 4px; min-width: 240px; display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--rk-border-strong); border-radius: 8px; background: var(--rk-bg-elevated); box-shadow: var(--rk-shadow-md); z-index: 45; }
+.rk-timetable-heavy-menu { position: absolute; top: 100%; right: 0; margin-top: 4px; min-width: 240px; max-width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--rk-border-strong); border-radius: 8px; background: var(--rk-bg-elevated); box-shadow: var(--rk-shadow-md); z-index: 45; }
 .rk-timetable-heavy-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--rk-text-primary); font-size: 13px; text-align: left; cursor: pointer; }
+.rk-timetable-heavy-menu-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rk-timetable-heavy-menu-item:hover { background: var(--rk-bg-hover); }
 .rk-timetable-heavy-empty { padding: 6px 8px; font-size: 12px; color: var(--rk-text-secondary); }
 .rk-timetable-heavy-inline { position: absolute; top: 100%; right: 16px; margin-top: 6px; width: 420px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--rk-warn-border); border-radius: 10px; background: var(--rk-bg-elevated); box-shadow: var(--rk-shadow-md); z-index: 46; }
-.rk-timetable-heavy-inline-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--rk-warn-text); }
+.rk-timetable-heavy-inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; color: var(--rk-warn-text); }
+.rk-timetable-heavy-inline-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rk-timetable-heavy-inline-head .rk-timetable-slot-remove { flex-shrink: 0; }
 .rk-timetable-heavy-inline-row { display: flex; align-items: center; gap: 6px; }
-.rk-timetable-heavy-inline-row .rk-timetable-popover-input { flex: 1; }
+.rk-timetable-heavy-inline-row .rk-timetable-popover-input { flex: 1 1 auto; min-width: 0; width: auto; }
+.rk-timetable-heavy-inline-row .rk-timetable-heavy-submit-btn { flex-shrink: 0; white-space: nowrap; }
 .rk-timetable-template-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--rk-border); border-radius: 8px; background: var(--rk-bg-surface); font-size: 13px; color: var(--rk-text-primary); }
 .rk-timetable-template-editor { display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px solid var(--rk-border); border-radius: 8px; background: var(--rk-bg-subtle); }
 .rk-timetable-template-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--rk-border); border-radius: 8px; background: var(--rk-bg-elevated); }

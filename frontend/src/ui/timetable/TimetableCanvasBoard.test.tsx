@@ -4,6 +4,8 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardData, BoardIssueEntity } from '../../model/board/types';
+import { createEmptyTimetableDailyState } from '../../model/timetable/defaults';
+import { placeOrMoveSlot } from '../../model/timetable/domain';
 import type { FixedBand, TimetableDailyState } from '../../model/timetable/types';
 import { TimetableCanvasBoard } from './TimetableCanvasBoard';
 
@@ -966,5 +968,132 @@ describe('TimetableCanvasBoard', () => {
     expect(bgFill?.fillStyle).not.toBe('#f8fafc');
     expect(spy.fillRectCalls.some((call) => call.fillStyle === '#f1f5f9' && call.x >= 320)).toBe(false);
     expect(spy.lineStrokes.some((line) => line.strokeStyle === '#f1f5f9')).toBe(false);
+  });
+
+  it('uses defaultSlotDurationMinutes for the drag preview badge and dropped slot duration', () => {
+    const raf = installRafQueue();
+    const onPlaceOrMoveSlot = vi.fn();
+    try {
+      renderBoard({ snapMinutes: 1, defaultSlotDurationMinutes: 20, onPlaceOrMoveSlot });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
+      spy.drawnTexts.length = 0;
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 160 });
+      raf.flush();
+
+      expect(spy.drawnTexts).toContain('09:52 – 10:12 (20m)');
+
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: 160 });
+      expect(onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 592, 20);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('keeps preview badge and committed slot duration identical when snapMinutes is 15 and defaultSlotDurationMinutes is 20', () => {
+    const raf = installRafQueue();
+    const range = { startMinutes: 540, endMinutes: 1080 };
+    let committedState = createEmptyTimetableDailyState('2026-05-01', 100);
+    const onPlaceOrMoveSlot = vi.fn((issueId: number, startMinutes: number, durationMinutes?: number) => {
+      committedState = placeOrMoveSlot(
+        committedState,
+        issueId,
+        startMinutes,
+        durationMinutes ?? 30,
+        200,
+        15,
+        range,
+      );
+    });
+    try {
+      renderBoard({
+        dailyState: committedState,
+        snapMinutes: 15,
+        defaultSlotDurationMinutes: 20,
+        timelineRange: range,
+        onPlaceOrMoveSlot,
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      // Card 10 starts at y=10; grabbing at y=80 gives offset.y=70.
+      // Moving to y=172 puts card top at 102 -> (102 - 12)/1.5 = 60m -> snapped 600 (10:00).
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
+      spy.drawnTexts.length = 0;
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 172 });
+      raf.flush();
+
+      expect(spy.drawnTexts).toContain('10:00 – 10:20 (20m)');
+
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: 172 });
+      expect(onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 600, 20);
+      expect(committedState.slots['10']).toEqual({
+        issueId: 10,
+        startMinutes: 600,
+        durationMinutes: 20,
+      });
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('clamps preview badge and dropped duration to the timeline end when defaultSlotDurationMinutes overflows', () => {
+    const raf = installRafQueue();
+    const onPlaceOrMoveSlot = vi.fn();
+    try {
+      renderBoard({
+        snapMinutes: 15,
+        defaultSlotDurationMinutes: 60,
+        timelineRange: { startMinutes: 540, endMinutes: 1080 },
+        onPlaceOrMoveSlot,
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+
+      fireEvent.wheel(canvas, { clientX: 520, clientY: 300, deltaY: 300 });
+      raf.flush();
+
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 20, button: 0 });
+      spy.drawnTexts.length = 0;
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 589 });
+      raf.flush();
+
+      expect(spy.drawnTexts).toContain('17:30 – 18:00 (30m)');
+
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: 589 });
+      expect(onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 1050, 30);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('raises the canvas above the left-pane header only while dragging and clears it on release or Escape', () => {
+    const raf = installRafQueue();
+    try {
+      renderBoard({
+        leftPaneHeader: <span>Unplaced only</span>,
+        leftPaneHeaderAriaLabel: 'Target issues',
+      });
+      const canvas = screen.getByTestId('timetable-canvas');
+      expect(canvas.classList.contains('is-dragging')).toBe(false);
+
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
+      expect(canvas.classList.contains('is-dragging')).toBe(false);
+
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 520, clientY: 80 });
+      raf.flush();
+      expect(canvas.classList.contains('is-dragging')).toBe(true);
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(canvas.classList.contains('is-dragging')).toBe(false);
+
+      fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 80, clientY: 80, button: 0 });
+      fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 520, clientY: 160 });
+      expect(canvas.classList.contains('is-dragging')).toBe(true);
+
+      fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 520, clientY: 160 });
+      expect(canvas.classList.contains('is-dragging')).toBe(false);
+    } finally {
+      raf.restore();
+    }
   });
 });

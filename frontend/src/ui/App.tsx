@@ -258,6 +258,7 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     userId: currentUserId,
     today: dateAnchor,
     snapMinutes: timetableSettings.settings.snapMinutes,
+    defaultSlotDurationMinutes: timetableSettings.settings.defaultSlotDurationMinutes,
     timelineRange: timetableTimelineRange,
   });
   const timetableRetryQueue = useTimetableRetryQueue({

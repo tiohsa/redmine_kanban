@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import cssContent from '../styles.css?raw';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
@@ -328,7 +329,8 @@ describe('TimetableHeavyInterrupt', () => {
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!).heavyInterruptTemplates).toEqual([]);
   });
 
-  it('creates issue on non-composing Enter with prefilled selected subject, prepends left pane without placing on timeline, and preserves returnIssueId', async () => {
+  it('creates issue on non-composing Enter with prefilled selected subject, places at floored current time with auto-shift, prepends left pane, and preserves returnIssueId', async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 10, 14, 0));
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({
       version: 1,
       updatedAt: 100,
@@ -388,7 +390,9 @@ describe('TimetableHeavyInterrupt', () => {
     });
 
     expect(await screen.findByTestId('timetable-left-card-501')).toBeTruthy();
-    expect(screen.queryByTestId('timetable-slot-501')).toBeNull();
+    const afterFirstDaily = JSON.parse(localStorage.getItem(DAILY_KEY)!);
+    expect(afterFirstDaily.slots['501']).toEqual({ issueId: 501, startMinutes: 600, durationMinutes: 30 });
+    expect(afterFirstDaily.slots['10']).toEqual({ issueId: 10, startMinutes: 630, durationMinutes: 30 });
     const firstCard = document.querySelector('.rk-timetable-card');
     expect(firstCard?.getAttribute('data-testid')).toBe('timetable-left-card-501');
     expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('heavy_interruption');
@@ -443,6 +447,9 @@ describe('TimetableHeavyInterrupt', () => {
     expect(alert.textContent).toContain('CF required');
     expect(within(alert).getByRole('button', { name: '設定を開く' })).toBeTruthy();
     expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('focus');
+    expect(JSON.parse(localStorage.getItem(DAILY_KEY)!).slots).toEqual({
+      '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+    });
     view.unmount();
 
     localStorage.removeItem(DAILY_KEY);
@@ -452,5 +459,152 @@ describe('TimetableHeavyInterrupt', () => {
     fireEvent.keyDown(screen.getByLabelText('チケット件名を入力'), { key: 'Enter' });
     expect((await screen.findByRole('alert')).textContent).toContain('既存の作業タイマーが実行中です。');
     expect(mockedPostJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps long template names truncated with title tooltips and prevents submit button clipping', () => {
+    const longName = '本番環境の決済ゲートウェイ障害における緊急一次切り分けとエスカレーション対応テンプレート';
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      version: 1,
+      updatedAt: 100,
+      intakeIssueId: null,
+      defaultActivityId: null,
+      startStatusId: null,
+      completeStatusId: null,
+      targetStatusIds: [1],
+      heavyInterruptTemplates: [{ ...SAMPLE_TEMPLATE, id: 'tpl-long', name: longName }],
+    }));
+
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: /割り込み起票/ }));
+    const menuItem = screen.getByRole('menuitem', { name: longName });
+    const menuText = menuItem.querySelector('span');
+    expect(menuText?.getAttribute('title')).toBe(longName);
+
+    fireEvent.click(menuItem);
+    const dialog = screen.getByRole('dialog', { name: longName });
+    const title = dialog.querySelector('.rk-timetable-heavy-inline-title');
+    expect(title?.getAttribute('title')).toBe(longName);
+
+    const submitButton = within(dialog).getByRole('button', { name: '起票して開始' });
+    expect(submitButton.classList.contains('rk-timetable-heavy-submit-btn')).toBe(true);
+
+    expect(cssContent).toContain('.rk-timetable-heavy-inline-row .rk-timetable-popover-input { flex: 1 1 auto; min-width: 0; width: auto; }');
+    expect(cssContent).toContain('.rk-timetable-heavy-inline-row .rk-timetable-heavy-submit-btn { flex-shrink: 0; white-space: nowrap; }');
+  });
+
+  it('places overlapping at the floored current time without shifting existing slots when autoShiftOnHeavyInterrupt is false', async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 10, 14, 0));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      version: 1,
+      updatedAt: 100,
+      intakeIssueId: null,
+      defaultActivityId: null,
+      startStatusId: null,
+      completeStatusId: null,
+      targetStatusIds: [1],
+      autoShiftOnHeavyInterrupt: false,
+      heavyInterruptTemplates: [SAMPLE_TEMPLATE],
+    }));
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+    mockedPostJson.mockResolvedValueOnce({
+      ok: true,
+      issue: { id: 501, subject: '障害', status_id: 2, tracker_id: 1, project: { id: 1, name: 'Demo' } },
+    });
+
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: /割り込み起票/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '障害対応' }));
+    fireEvent.keyDown(screen.getByLabelText('チケット件名を入力'), { key: 'Enter' });
+
+    expect(await screen.findByTestId('timetable-left-card-501')).toBeTruthy();
+    const daily = JSON.parse(localStorage.getItem(DAILY_KEY)!);
+    expect(daily.slots).toEqual({
+      '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+      '501': { issueId: 501, startMinutes: 600, durationMinutes: 30 },
+    });
+  });
+
+  it('skips placement and warns while keeping existing slots and starting timer on shift overflow', async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 17, 30, 0));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      version: 1,
+      updatedAt: 100,
+      intakeIssueId: null,
+      defaultActivityId: null,
+      startStatusId: null,
+      completeStatusId: null,
+      targetStatusIds: [1],
+      autoShiftOnHeavyInterrupt: true,
+      heavyInterruptTemplates: [SAMPLE_TEMPLATE],
+    }));
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 1050, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+    mockedPostJson.mockResolvedValueOnce({
+      ok: true,
+      issue: { id: 501, subject: '障害', status_id: 2, tracker_id: 1, project: { id: 1, name: 'Demo' } },
+    });
+
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: /割り込み起票/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '障害対応' }));
+    fireEvent.keyDown(screen.getByLabelText('チケット件名を入力'), { key: 'Enter' });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('exceed the timeline end');
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('heavy_interruption');
+    expect(JSON.parse(localStorage.getItem(DAILY_KEY)!).slots).toEqual({
+      '10': { issueId: 10, startMinutes: 1050, durationMinutes: 30 },
+    });
+  });
+
+  it('skips placement and warns while keeping existing slots and starting timer when current time is out of range', async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 20, 0, 0));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      version: 1,
+      updatedAt: 100,
+      intakeIssueId: null,
+      defaultActivityId: null,
+      startStatusId: null,
+      completeStatusId: null,
+      targetStatusIds: [1],
+      heavyInterruptTemplates: [SAMPLE_TEMPLATE],
+    }));
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+    mockedPostJson.mockResolvedValueOnce({
+      ok: true,
+      issue: { id: 501, subject: '障害', status_id: 2, tracker_id: 1, project: { id: 1, name: 'Demo' } },
+    });
+
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: /割り込み起票/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '障害対応' }));
+    fireEvent.keyDown(screen.getByLabelText('チケット件名を入力'), { key: 'Enter' });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('outside the configured timeline range');
+    expect(screen.getByTestId('timetable-timer-bar').getAttribute('data-mode')).toBe('heavy_interruption');
+    expect(JSON.parse(localStorage.getItem(DAILY_KEY)!).slots).toEqual({
+      '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+    });
   });
 });

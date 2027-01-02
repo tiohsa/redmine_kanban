@@ -11,6 +11,7 @@ import {
   MAX_LEFT_PANE_WIDTH,
   MIN_LEFT_PANE_WIDTH,
   MINUTES_PER_DAY,
+  TIMELINE_DEFAULT_DURATION_OPTIONS,
   TIMELINE_SNAP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
   resolveDefaultFixedBands,
@@ -19,6 +20,8 @@ import {
   DEFAULT_TIMELINE_RANGE,
   FULL_DAY_RANGE,
   parseTimelineRange,
+  resolveAutoShiftOnHeavyInterrupt,
+  resolveDefaultSlotDurationMinutes,
   resolveEffectiveFixedBands,
   resolveSnapMinutes,
   resolveTimelineRange,
@@ -31,6 +34,7 @@ import type {
   HeavyInterruptTemplate,
   TimelineRange,
   TimetableActivity,
+  TimetableDefaultSlotDurationMinutes,
   TimetableSettings,
   TimetableSnapMinutes,
   TimetableStatusOption,
@@ -163,6 +167,8 @@ function TimetableSettingsForm({
   const completeStatusId = useId();
   const leftPaneWidthId = useId();
   const snapMinutesId = useId();
+  const defaultSlotDurationId = useId();
+  const autoShiftId = useId();
   const timelineStartId = useId();
   const timelineEndId = useId();
 
@@ -172,6 +178,12 @@ function TimetableSettingsForm({
   const [completeStatus, setCompleteStatus] = useState<number | null>(settings.completeStatusId);
   const [targetStatusIds, setTargetStatusIds] = useState<number[]>(settings.targetStatusIds);
   const [snapMinutes, setSnapMinutes] = useState<TimetableSnapMinutes>(() => resolveSnapMinutes(settings.snapMinutes));
+  const [defaultSlotDurationMinutes, setDefaultSlotDurationMinutes] = useState<TimetableDefaultSlotDurationMinutes>(
+    () => resolveDefaultSlotDurationMinutes(settings.defaultSlotDurationMinutes),
+  );
+  const [autoShiftOnHeavyInterrupt, setAutoShiftOnHeavyInterrupt] = useState<boolean>(
+    () => resolveAutoShiftOnHeavyInterrupt(settings.autoShiftOnHeavyInterrupt),
+  );
   const initialRange = resolveTimelineRange(settings);
   const [timelineStart, setTimelineStart] = useState(initialRange.startMinutes);
   const [timelineEnd, setTimelineEnd] = useState(initialRange.endMinutes);
@@ -226,6 +238,13 @@ function TimetableSettingsForm({
     ?? 'End time must be at least one hour after the start time.';
   const snapMinutesLabel = labels.timetable_settings_snap_minutes ?? 'Snap step';
   const snapMinutesHint = labels.timetable_settings_snap_minutes_hint ?? 'Increment used when placing, moving, or resizing slots on the timeline.';
+  const defaultSlotDurationLabel = labels.timetable_settings_default_slot_duration ?? 'Default drop duration';
+  const defaultSlotDurationHint = labels.timetable_settings_default_slot_duration_hint
+    ?? 'Initial slot duration when dropping an issue onto the timeline.';
+  const autoShiftLabel = labels.timetable_settings_auto_shift_heavy_interrupt
+    ?? 'Auto-shift subsequent slots on interruption';
+  const autoShiftHint = labels.timetable_settings_auto_shift_heavy_interrupt_hint
+    ?? 'Automatically push later scheduled slots forward when a heavy interruption is placed at the current time.';
   const minuteUnitTemplate = labels.timetable_record_minutes_chip ?? '%{minutes}m';
   const defaultLeftPaneWidthPlaceholder = targetStatusIds.length >= 2
     ? String(DEFAULT_LEFT_PANE_WIDTH_DOUBLE)
@@ -400,6 +419,8 @@ function TimetableSettingsForm({
       completeStatusId: completeStatus,
       targetStatusIds,
       snapMinutes,
+      defaultSlotDurationMinutes,
+      autoShiftOnHeavyInterrupt,
       ...(timelineRangeChoice
         ? { timelineStartMinutes: timelineRangeChoice.startMinutes, timelineEndMinutes: timelineRangeChoice.endMinutes }
         : {}),
@@ -668,6 +689,41 @@ function TimetableSettingsForm({
                 ))}
               </select>
               <span className="rk-timetable-settings-hint">{snapMinutesHint}</span>
+            </div>
+
+            <label className="rk-timetable-settings-label" htmlFor={defaultSlotDurationId}>
+              {defaultSlotDurationLabel}
+            </label>
+            <div className="rk-timetable-settings-control">
+              <select
+                id={defaultSlotDurationId}
+                className="rk-timetable-settings-select"
+                value={String(defaultSlotDurationMinutes)}
+                onChange={(event) => {
+                  const parsed = Number(event.target.value);
+                  setDefaultSlotDurationMinutes(resolveDefaultSlotDurationMinutes(parsed));
+                }}
+              >
+                {TIMELINE_DEFAULT_DURATION_OPTIONS.map((option) => (
+                  <option key={option} value={String(option)}>
+                    {minuteUnitTemplate.replace('%{minutes}', String(option))}
+                  </option>
+                ))}
+              </select>
+              <span className="rk-timetable-settings-hint">{defaultSlotDurationHint}</span>
+            </div>
+
+            <label className="rk-timetable-settings-label" htmlFor={autoShiftId}>
+              {autoShiftLabel}
+            </label>
+            <div className="rk-timetable-settings-control">
+              <input
+                id={autoShiftId}
+                type="checkbox"
+                checked={autoShiftOnHeavyInterrupt}
+                onChange={(event) => setAutoShiftOnHeavyInterrupt(event.target.checked)}
+              />
+              <span className="rk-timetable-settings-hint">{autoShiftHint}</span>
             </div>
           </div>
 

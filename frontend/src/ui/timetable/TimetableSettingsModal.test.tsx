@@ -365,4 +365,43 @@ describe('TimetableSettingsModal', () => {
     expect(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('configures and persists defaultSlotDurationMinutes setting', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const durationSelect = screen.getByLabelText('Default drop duration') as HTMLSelectElement;
+    expect(durationSelect.value).toBe('30');
+    fireEvent.change(durationSelect, { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.defaultSlotDurationMinutes).toBe(20);
+    view.unmount();
+
+    const remount = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+    expect((screen.getByLabelText('Default drop duration') as HTMLSelectElement).value).toBe('20');
+    remount.unmount();
+  });
+
+  it('configures and persists autoShiftOnHeavyInterrupt setting defaulting to true', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const checkbox = screen.getByLabelText('Auto-shift subsequent slots on interruption') as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.autoShiftOnHeavyInterrupt).toBe(false);
+    view.unmount();
+
+    const remount = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+    expect((screen.getByLabelText('Auto-shift subsequent slots on interruption') as HTMLInputElement).checked).toBe(false);
+    remount.unmount();
+  });
 });
