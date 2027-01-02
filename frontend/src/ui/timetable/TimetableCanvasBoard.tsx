@@ -19,6 +19,11 @@ import {
   resolveSnapMinutes,
 } from '../../model/timetable/domain';
 import {
+  partitionAndLayoutCalendarEvents,
+  type CalendarEventsByDate,
+  type ClippedCalendarEventLayoutItem,
+} from '../../model/timetable/calendarEvents';
+import {
   computeTimelineSlotLayout,
   formatMinutesAsTime,
   formatDropTimeBadge,
@@ -95,6 +100,24 @@ function buildHalfHourTicks(range: TimelineRange): number[] {
 const INDICATOR_TEXT_COLOR = '#ffffff';
 const INDICATOR_EDGE_MARGIN = 4;
 
+function truncateCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (maxWidth <= 0) return '';
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const ellipsis = '…';
+  if (ctx.measureText(ellipsis).width > maxWidth) return '';
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (ctx.measureText(text.slice(0, mid) + ellipsis).width <= maxWidth) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return text.slice(0, low) + ellipsis;
+}
+
 function drawDropTimeIndicator(
   ctx: CanvasRenderingContext2D,
   params: { badgeLabel: string; anchorRightX: number; y: number; canvasHeight: number; color: string },
@@ -162,6 +185,7 @@ type Props = {
   dailyState: TimetableDailyState;
   dayColumns?: TimelineDayColumn[];
   fixedBands: FixedBand[];
+  calendarEventsByDate?: CalendarEventsByDate;
   closedIssueIds: ReadonlySet<number>;
   expandedIssueIds: ReadonlySet<number>;
   busyIssueIds?: ReadonlySet<number>;
@@ -286,6 +310,7 @@ export function TimetableCanvasBoard({
   dailyState,
   dayColumns,
   fixedBands,
+  calendarEventsByDate,
   closedIssueIds,
   expandedIssueIds,
   busyIssueIds,
@@ -324,6 +349,9 @@ export function TimetableCanvasBoard({
   const pointerRef = useRef<TimetablePointerState>(createTimetablePointerState());
   const hitSnapshotRef = useRef<TimetableHitSnapshot>({ leftCards: [], slots: [] });
   const hoverRef = useRef<TimetableHoverState>(EMPTY_HOVER_STATE);
+  const calendarEventRectsRef = useRef<Array<{ x: number; y: number; width: number; height: number; tooltip: string }>>([]);
+  const hoveredCalendarTooltipRef = useRef<string | null>(null);
+  const [hoveredCalendarTooltip, setHoveredCalendarTooltip] = useState<string | null>(null);
   const geometryRef = useRef<TimetableCanvasGeometry | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const cursorRef = useRef<TimetableCursor>('default');
@@ -481,6 +509,34 @@ export function TimetableCanvasBoard({
     () => filterBandsWithinRange(fixedBands, timelineRange),
     [fixedBands, timelineRange],
   );
+  const calendarLayoutByDate = useMemo<Record<string, ClippedCalendarEventLayoutItem[]>>(() => {
+    if (!calendarEventsByDate) return {};
+    const dates = dayColumnInputs && dayColumnInputs.length > 0
+      ? dayColumnInputs.map((col) => col.date)
+      : [dailyState.date];
+    const result: Record<string, ClippedCalendarEventLayoutItem[]> = {};
+    for (const date of dates) {
+      const events = calendarEventsByDate[date];
+      if (!events || events.length === 0) continue;
+      const { timedLayout } = partitionAndLayoutCalendarEvents(events, timelineRange);
+      if (timedLayout.length > 0) {
+        result[date] = timedLayout;
+      }
+    }
+    return result;
+  }, [calendarEventsByDate, dailyState.date, dayColumnInputs, timelineRange]);
+  const mirrorCalendarItems = useMemo(() => {
+    const dates = showDayHeaders && dayColumnInputs && dayColumnInputs.length > 0
+      ? dayColumnInputs.map((col) => col.date)
+      : [dayColumnInputs?.[0]?.date ?? dailyState.date];
+    const items: Array<ClippedCalendarEventLayoutItem & { date: string }> = [];
+    for (const date of dates) {
+      for (const item of calendarLayoutByDate[date] ?? []) {
+        items.push({ ...item, date });
+      }
+    }
+    return items;
+  }, [calendarLayoutByDate, dailyState.date, dayColumnInputs, showDayHeaders]);
   const mirrorSlotItems = useMemo(() => {
     if (!showDayHeaders || !dayColumnInputs) {
       return computeTimelineSlotLayout(visibleSlots).map((item) => ({
@@ -877,6 +933,51 @@ export function TimetableCanvasBoard({
       ctx.restore();
     }
 
+    const nextCalendarRects: Array<{ x: number; y: number; width: number; height: number; tooltip: string }> = [];
+    const calendarColumns = showDayHeaders && geometry.dayColumns.length > 0
+      ? geometry.dayColumns.map((col) => ({ date: col.date, rect: col.dropzoneRect }))
+      : [{ date: dayColumnInputs?.[0]?.date ?? dailyState.date, rect: geometry.dropzoneRect }];
+
+    for (const calendarCol of calendarColumns) {
+      const items = calendarLayoutByDate[calendarCol.date];
+      if (!items || items.length === 0) continue;
+      for (const item of items) {
+        const colWidth = calendarCol.rect.width / item.columnCount;
+        const x = calendarCol.rect.x + item.columnIndex * colWidth + 1;
+        const w = Math.max(0, colWidth - 2);
+        const y = minutesToTimelineY(item.clippedStartMinutes, timelineRange, rightTopInset);
+        const h = Math.max(0, (item.clippedEndMinutes - item.clippedStartMinutes) * PIXELS_PER_MINUTE);
+        const label = `${item.event.rawStart}–${item.event.rawEnd} ${item.event.title}`;
+        nextCalendarRects.push({ x, y, width: w, height: h, tooltip: label });
+        if (w <= 2 || h <= 2) continue;
+        ctx.save();
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = palette.calendarEventBg;
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = palette.calendarEventAccent;
+        ctx.fillRect(x, y, Math.min(3, w), h);
+        ctx.strokeStyle = palette.calendarEventBorder;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+        ctx.beginPath();
+        ctx.rect(x + 6, y + 2, Math.max(0, w - 10), Math.max(0, h - 4));
+        ctx.clip();
+        ctx.font = `500 11px ${FONT_FAMILY}`;
+        ctx.fillStyle = palette.calendarEventText;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        const displayLabel = truncateCanvasText(ctx, label, Math.max(0, w - 10));
+        if (displayLabel) {
+          ctx.fillText(displayLabel, x + 6, y + 3);
+        }
+        ctx.restore();
+      }
+    }
+    calendarEventRectsRef.current = nextCalendarRects;
+
     if (geometry.slots.length === 0) {
       ctx.font = `400 12px ${FONT_FAMILY}`;
       ctx.fillStyle = theme.textSecondary;
@@ -1113,6 +1214,7 @@ export function TimetableCanvasBoard({
     dayColumnInputs,
     entityById,
     expandedIssueIds,
+    calendarLayoutByDate,
     visibleBands,
     visibleSlots,
     visibleSlotsByDate,
@@ -1409,6 +1511,27 @@ export function TimetableCanvasBoard({
       scheduleDraw();
     }
     applyCursor(getTimetableCursor('idle', hit.kind));
+    let nextTooltip: string | null = null;
+    if (hit.kind === 'none') {
+      const timelineY = point.y + scrollRef.current.right;
+      const rects = calendarEventRectsRef.current;
+      for (let index = rects.length - 1; index >= 0; index -= 1) {
+        const rect = rects[index];
+        if (
+          point.x >= rect.x
+          && point.x <= rect.x + rect.width
+          && timelineY >= rect.y
+          && timelineY <= rect.y + rect.height
+        ) {
+          nextTooltip = rect.tooltip;
+          break;
+        }
+      }
+    }
+    if (hoveredCalendarTooltipRef.current !== nextTooltip) {
+      hoveredCalendarTooltipRef.current = nextTooltip;
+      setHoveredCalendarTooltip(nextTooltip);
+    }
     return hit;
   };
 
@@ -1467,6 +1590,10 @@ export function TimetableCanvasBoard({
     lastPointerRef.current = null;
     if (pointerRef.current.phase !== 'idle') return;
     applyCursor('default');
+    if (hoveredCalendarTooltipRef.current !== null) {
+      hoveredCalendarTooltipRef.current = null;
+      setHoveredCalendarTooltip(null);
+    }
     if (!sameHoverState(hoverRef.current, EMPTY_HOVER_STATE)) {
       hoverRef.current = EMPTY_HOVER_STATE;
       scheduleDraw();
@@ -1738,6 +1865,7 @@ export function TimetableCanvasBoard({
         ref={canvasRef}
         className={isDragging ? 'rk-timetable-canvas is-dragging' : 'rk-timetable-canvas'}
         data-testid="timetable-canvas"
+        title={hoveredCalendarTooltip ?? undefined}
         style={{ cursor }}
         onPointerEnter={handlePointerEnter}
         onPointerDown={handlePointerDown}
@@ -1785,6 +1913,24 @@ export function TimetableCanvasBoard({
             {formatMinutesAsTime(band.startMinutes)}–{formatMinutesAsTime(band.endMinutes)} {band.label}
           </div>
         ))}
+
+        {mirrorCalendarItems.map((item) => {
+          const label = `${item.event.rawStart}–${item.event.rawEnd} ${item.event.title}`;
+          return (
+            <div
+              key={`cal:${item.date}:${item.event.id}`}
+              className="rk-timetable-calendar-event-mirror"
+              data-testid={`timetable-calendar-event-${item.date}-${item.event.id}`}
+              data-date={item.date}
+              data-column-index={item.columnIndex}
+              data-column-count={item.columnCount}
+              title={label}
+              style={{ left: `${(item.columnIndex / item.columnCount) * 100}%`, width: `${100 / item.columnCount}%` }}
+            >
+              {label}
+            </div>
+          );
+        })}
 
         {showDayHeaders && dayColumnInputs ? (
           <div data-testid="timetable-day-headers">

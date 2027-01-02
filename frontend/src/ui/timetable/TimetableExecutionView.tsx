@@ -1,7 +1,9 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import type { CalendarFileImportOutcome } from '../../application/timetable/useTimetableCalendarEvents';
 import { useTimetableExecShortcut } from '../../application/timetable/useTimetableExecShortcut';
 import type { RecordingPopoverState } from '../../application/timetable/useTimetableFocusTimer';
 import type { BoardData, BoardIssueEntity, Issue } from '../../model/board/types';
+import type { CalendarEventsByDate } from '../../model/timetable/calendarEvents';
 import {
   assignExtraIssueColumnIndex,
   buildTimelineDayColumns,
@@ -47,6 +49,9 @@ type Props = {
   today: string;
   settings: TimetableSettings;
   dailyState: TimetableDailyState;
+  calendarEventsByDate?: CalendarEventsByDate;
+  onImportCalendarFile?: (file: File, targetDates: readonly string[]) => Promise<CalendarFileImportOutcome>;
+  onClearCalendarEvents?: (dates: readonly string[]) => void;
   filteredIssueIds?: ReadonlySet<number>;
   sortConfig?: SortConfig;
   fontSize?: number;
@@ -118,6 +123,9 @@ export function TimetableExecutionView({
   today,
   settings,
   dailyState,
+  calendarEventsByDate,
+  onImportCalendarFile,
+  onClearCalendarEvents,
   filteredIssueIds,
   sortConfig,
   fontSize = 13,
@@ -182,12 +190,17 @@ export function TimetableExecutionView({
   const labels = data.labels;
   const [unplacedOnly, setUnplacedOnly] = useState(false);
   const [heavyMenuOpen, setHeavyMenuOpen] = useState(false);
+  const [calendarMenuOpen, setCalendarMenuOpen] = useState(false);
+  const [calendarDragActive, setCalendarDragActive] = useState(false);
+  const [calendarToast, setCalendarToast] = useState<{ kind: 'notice' | 'warning'; message: string } | null>(null);
   const [activeHeavyTemplate, setActiveHeavyTemplate] = useState<HeavyInterruptTemplate | null>(null);
   const [heavySubject, setHeavySubject] = useState('');
   const [expandedIssueIds, setExpandedIssueIds] = useState<ReadonlySet<number>>(() => new Set());
   const [previewLeftPaneWidth, setPreviewLeftPaneWidth] = useState<number | null>(null);
   const [localDisplayDays, setLocalDisplayDays] = useState<TimetableMaxDays>(DEFAULT_DISPLAY_TIMELINE_DAYS);
   const heavySelectedRef = useRef<string | null>(null);
+  const calendarInputRef = useRef<HTMLInputElement | null>(null);
+  const calendarDragDepthRef = useRef(0);
 
   const maxTimelineDays = resolveMaxTimelineDays(settings.maxTimelineDays);
   const effectiveDisplayDays = resolveDisplayTimelineDays(
@@ -234,6 +247,105 @@ export function TimetableExecutionView({
     () => buildTimelineDayColumns(today, effectiveDisplayDays, maxTimelineDays, settings.visibleWeekdays, lastScheduledPastDate),
     [effectiveDisplayDays, lastScheduledPastDate, maxTimelineDays, settings.visibleWeekdays, today],
   );
+  const visibleCalendarDates = useMemo(() => dayColumns.map((col) => col.date), [dayColumns]);
+  const importedCalendarCount = useMemo(() => {
+    if (!calendarEventsByDate) return 0;
+    let total = 0;
+    for (const date of visibleCalendarDates) {
+      total += calendarEventsByDate[date]?.length ?? 0;
+    }
+    return total;
+  }, [calendarEventsByDate, visibleCalendarDates]);
+
+  const handleCalendarFileSelected = useCallback(async (file: File) => {
+    if (!onImportCalendarFile) return;
+    setCalendarMenuOpen(false);
+    const outcome = await onImportCalendarFile(file, visibleCalendarDates);
+    if (outcome.kind === 'imported') {
+      const template = labels.timetable_calendar_imported_notice ?? 'Imported %{count} schedule event(s).';
+      setCalendarToast({
+        kind: 'notice',
+        message: template.replace('%{count}', String(outcome.count)),
+      });
+      return;
+    }
+    if (outcome.kind === 'empty') {
+      const template = labels.timetable_calendar_empty_notice ?? 'No schedule events found for %{date}.';
+      setCalendarToast({
+        kind: 'notice',
+        message: template.replace('%{date}', today),
+      });
+      return;
+    }
+    if (outcome.error === 'invalid_extension') {
+      setCalendarToast({
+        kind: 'warning',
+        message: labels.timetable_calendar_error_invalid_extension ?? 'Please select a .ics file.',
+      });
+      return;
+    }
+    if (outcome.error === 'file_too_large') {
+      setCalendarToast({
+        kind: 'warning',
+        message: labels.timetable_calendar_error_file_too_large ?? 'File is too large (max 5MB). Export a shorter range.',
+      });
+      return;
+    }
+    setCalendarToast({
+      kind: 'warning',
+      message: labels.timetable_calendar_error_parse_failed ?? 'Failed to read schedule file.',
+    });
+  }, [labels, onImportCalendarFile, today, visibleCalendarDates]);
+
+  const handleClearCalendarEvents = useCallback(() => {
+    if (!onClearCalendarEvents) return;
+    onClearCalendarEvents(visibleCalendarDates);
+    setCalendarMenuOpen(false);
+    setCalendarToast({
+      kind: 'notice',
+      message: labels.timetable_calendar_cleared_notice ?? 'Cleared imported schedule.',
+    });
+  }, [labels, onClearCalendarEvents, visibleCalendarDates]);
+
+  const hasDraggedFiles = (event: React.DragEvent<HTMLElement>): boolean => {
+    const types = event.dataTransfer?.types;
+    if (!types) return false;
+    return Array.from(types).includes('Files');
+  };
+
+  const handleTimelineDragEnter = (event: React.DragEvent<HTMLElement>) => {
+    if (!onImportCalendarFile || !hasDraggedFiles(event)) return;
+    event.preventDefault();
+    calendarDragDepthRef.current += 1;
+    setCalendarDragActive(true);
+  };
+
+  const handleTimelineDragOver = (event: React.DragEvent<HTMLElement>) => {
+    if (!onImportCalendarFile || !hasDraggedFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  const handleTimelineDragLeave = (event: React.DragEvent<HTMLElement>) => {
+    if (!onImportCalendarFile || !hasDraggedFiles(event)) return;
+    calendarDragDepthRef.current = Math.max(0, calendarDragDepthRef.current - 1);
+    if (calendarDragDepthRef.current === 0) {
+      setCalendarDragActive(false);
+    }
+  };
+
+  const handleTimelineDrop = (event: React.DragEvent<HTMLElement>) => {
+    if (!onImportCalendarFile || !hasDraggedFiles(event)) return;
+    event.preventDefault();
+    calendarDragDepthRef.current = 0;
+    setCalendarDragActive(false);
+    const file = event.dataTransfer?.files?.[0];
+    if (file) {
+      void handleCalendarFileSelected(file);
+    }
+  };
   const yesterdayOpenCount = useMemo(
     () => getYesterdayOpenSlots(dailyState, today, closedIssueIds).length,
     [closedIssueIds, dailyState, today],
@@ -612,6 +724,81 @@ export function TimetableExecutionView({
                 ) : null}
               </div>
             ) : null}
+            {onImportCalendarFile ? (
+              <div className="rk-timetable-calendar-menu-wrap">
+                <input
+                  ref={calendarInputRef}
+                  type="file"
+                  accept=".ics"
+                  className="rk-visually-hidden"
+                  data-testid="timetable-calendar-file-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (file) {
+                      void handleCalendarFileSelected(file);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="rk-btn rk-timetable-icon-btn rk-timetable-calendar-import-btn"
+                  data-testid="timetable-calendar-import-btn"
+                  aria-label={labels.timetable_calendar_import_tooltip ?? 'Import Outlook schedule (.ics)'}
+                  title={labels.timetable_calendar_import_tooltip ?? 'Import Outlook schedule (.ics)'}
+                  aria-expanded={importedCalendarCount > 0 ? calendarMenuOpen : undefined}
+                  aria-haspopup={importedCalendarCount > 0 ? 'menu' : undefined}
+                  onClick={() => {
+                    if (importedCalendarCount > 0) {
+                      setCalendarMenuOpen((value) => !value);
+                    } else {
+                      calendarInputRef.current?.click();
+                    }
+                  }}
+                >
+                  <span className="rk-icon" aria-hidden="true">calendar_month</span>
+                  {importedCalendarCount > 0 ? (
+                    <span
+                      className="rk-timetable-calendar-badge"
+                      data-testid="timetable-calendar-import-badge"
+                    >
+                      {importedCalendarCount}
+                    </span>
+                  ) : null}
+                </button>
+                {calendarMenuOpen && importedCalendarCount > 0 ? (
+                  <div
+                    className="rk-timetable-heavy-menu rk-timetable-calendar-menu"
+                    role="menu"
+                    data-testid="timetable-calendar-menu"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="rk-timetable-heavy-menu-item"
+                      data-testid="timetable-calendar-reimport-btn"
+                      onClick={() => {
+                        setCalendarMenuOpen(false);
+                        calendarInputRef.current?.click();
+                      }}
+                    >
+                      <span>{labels.timetable_calendar_reimport ?? 'Re-import schedule (.ics)'}</span>
+                    </button>
+                    {onClearCalendarEvents ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rk-timetable-heavy-menu-item"
+                        data-testid="timetable-calendar-clear-btn"
+                        onClick={handleClearCalendarEvents}
+                      >
+                        <span>{labels.timetable_calendar_clear_today ?? "Clear today's imported schedule"}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <button
               type="button"
               className="rk-btn rk-timetable-icon-btn"
@@ -628,6 +815,26 @@ export function TimetableExecutionView({
           <div className="rk-timetable-out-of-range-notice" role="status" data-testid="timetable-out-of-range-notice">
             {(labels.timetable_out_of_range_notice ?? '%{count} item(s) are outside the timeline range and hidden.')
               .replace('%{count}', String(outOfRangeCount))}
+          </div>
+        ) : null}
+
+        {calendarToast ? (
+          <div
+            className={`rk-timetable-feedback rk-timetable-calendar-toast is-${calendarToast.kind}`}
+            role={calendarToast.kind === 'warning' ? 'alert' : 'status'}
+            data-testid="timetable-calendar-toast"
+          >
+            <span>{calendarToast.message}</span>
+            <div className="rk-timetable-feedback-actions">
+              <button
+                type="button"
+                className="rk-timetable-slot-remove"
+                aria-label={labels.close ?? 'Close'}
+                onClick={() => setCalendarToast(null)}
+              >
+                ×
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -728,7 +935,22 @@ export function TimetableExecutionView({
         ) : null}
       </div>
 
-      <TimetableCanvasBoard
+      <div
+        className="rk-timetable-drop-container"
+        onDragEnter={handleTimelineDragEnter}
+        onDragOver={handleTimelineDragOver}
+        onDragLeave={handleTimelineDragLeave}
+        onDrop={handleTimelineDrop}
+      >
+        {calendarDragActive ? (
+          <div
+            className="rk-timetable-calendar-drop-overlay"
+            data-testid="timetable-calendar-drop-overlay"
+          >
+            <span>{labels.timetable_calendar_drop_hint ?? 'Drop a .ics file here to import schedule'}</span>
+          </div>
+        ) : null}
+        <TimetableCanvasBoard
         data={data}
         leftIssues={displayedLeftIssues}
         leftColumns={leftColumns}
@@ -752,6 +974,7 @@ export function TimetableExecutionView({
         dailyState={dailyState}
         dayColumns={dayColumns}
         fixedBands={fixedBands}
+        calendarEventsByDate={calendarEventsByDate}
         closedIssueIds={closedIssueIds}
         expandedIssueIds={expandedIssueIds}
         busyIssueIds={busyIssueIds}
@@ -784,6 +1007,7 @@ export function TimetableExecutionView({
         onProgressClick={onProgressClick}
         onSubtaskToggle={onSubtaskToggle}
       />
+      </div>
 
       {isTimerRunning ? (
         <aside

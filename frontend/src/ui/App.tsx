@@ -29,6 +29,7 @@ import { useBoardSnapshot } from './useBoardSnapshot';
 import { boardFilterScopeFromFilters } from '../model/board/filterScope';
 import { resolveTimelineRange } from '../model/timetable/domain';
 import { useTimetableSettings } from '../application/timetable/useTimetableSettings';
+import { useTimetableCalendarEvents } from '../application/timetable/useTimetableCalendarEvents';
 import { useTimetableDailyState } from '../application/timetable/useTimetableDailyState';
 import { useTimetableFocusTimer } from '../application/timetable/useTimetableFocusTimer';
 import { useTimetableRetryQueue } from '../application/timetable/useTimetableRetryQueue';
@@ -217,6 +218,11 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     defaultSlotDurationMinutes: timetableSettings.settings.defaultSlotDurationMinutes,
     timelineRange: timetableTimelineRange,
     closedIssueIds: timetableClosedIssueIds,
+  });
+  const timetableCalendar = useTimetableCalendarEvents({
+    dataUrl,
+    userId: currentUserId,
+    today: dateAnchor,
   });
   const actions = useKanbanActions({
     baseUrl,
@@ -424,6 +430,9 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
           today={dateAnchor}
           settings={timetableSettings.settings}
           dailyState={timetableDaily.state}
+          calendarEventsByDate={timetableCalendar.eventsByDate}
+          onImportCalendarFile={timetableCalendar.importFile}
+          onClearCalendarEvents={timetableCalendar.clearDates}
           filteredIssueIds={timetableFilteredIssueIds}
           sortConfig={sortConfig}
           fontSize={fontSize}

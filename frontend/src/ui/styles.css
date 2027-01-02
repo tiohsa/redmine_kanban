@@ -2885,3 +2885,12 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
   .rk-timetable-band-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+.rk-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.rk-timetable-calendar-menu-wrap { position: relative; display: inline-flex; align-items: center; }
+.rk-timetable-calendar-import-btn { position: relative; }
+.rk-timetable-calendar-badge { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--rk-accent, #2563eb); color: #ffffff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums; }
+.rk-timetable-calendar-menu { min-width: 210px; }
+.rk-timetable-drop-container { position: relative; display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
+.rk-timetable-calendar-drop-overlay { position: absolute; inset: 8px; z-index: 40; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--rk-accent, #64748b); border-radius: 10px; background: rgba(148, 163, 184, 0.22); color: var(--rk-text-primary); font-size: 14px; font-weight: 600; pointer-events: none; }
+.rk-timetable-calendar-event-mirror { position: absolute; pointer-events: none; }
+

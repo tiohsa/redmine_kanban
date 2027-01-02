@@ -110,6 +110,10 @@ export type TimetableVisualPalette = {
   fixedBandBg: string;
   fixedBandBorder: string;
   fixedBandText: string;
+  calendarEventBg: string;
+  calendarEventBorder: string;
+  calendarEventAccent: string;
+  calendarEventText: string;
   currentTimeLine: string;
 };
 
@@ -131,6 +135,10 @@ export function resolveTimetableVisualPalette(
       fixedBandBg: '#162032',
       fixedBandBorder: theme.border,
       fixedBandText: theme.textSecondary,
+      calendarEventBg: 'rgba(100, 116, 139, 0.24)',
+      calendarEventBorder: '#475569',
+      calendarEventAccent: '#94a3b8',
+      calendarEventText: '#cbd5e1',
       currentTimeLine: theme.danger,
     };
   }
@@ -144,6 +152,10 @@ export function resolveTimetableVisualPalette(
     fixedBandBg: '#f1f5f9',
     fixedBandBorder: '#cbd5e1',
     fixedBandText: '#64748b',
+    calendarEventBg: 'rgba(148, 163, 184, 0.16)',
+    calendarEventBorder: '#cbd5e1',
+    calendarEventAccent: '#64748b',
+    calendarEventText: '#334155',
     currentTimeLine: theme.danger,
   };
 }
