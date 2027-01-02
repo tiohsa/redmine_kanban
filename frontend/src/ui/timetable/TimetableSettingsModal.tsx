@@ -12,6 +12,7 @@ import {
   MIN_LEFT_PANE_WIDTH,
   MINUTES_PER_DAY,
   TIMELINE_DEFAULT_DURATION_OPTIONS,
+  TIMELINE_MAX_DAYS_OPTIONS,
   TIMELINE_SNAP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
   resolveDefaultFixedBands,
@@ -23,6 +24,7 @@ import {
   resolveAutoShiftOnHeavyInterrupt,
   resolveDefaultSlotDurationMinutes,
   resolveEffectiveFixedBands,
+  resolveMaxTimelineDays,
   resolveSnapMinutes,
   resolveTimelineRange,
   toggleTargetStatusId,
@@ -35,6 +37,7 @@ import type {
   TimelineRange,
   TimetableActivity,
   TimetableDefaultSlotDurationMinutes,
+  TimetableMaxDays,
   TimetableSettings,
   TimetableSnapMinutes,
   TimetableStatusOption,
@@ -171,6 +174,7 @@ function TimetableSettingsForm({
   const autoShiftId = useId();
   const timelineStartId = useId();
   const timelineEndId = useId();
+  const maxTimelineDaysId = useId();
 
   const [intakeInput, setIntakeInput] = useState(settings.intakeIssueId ? String(settings.intakeIssueId) : '');
   const [defaultActivityId, setDefaultActivityId] = useState<number | null>(settings.defaultActivityId);
@@ -187,6 +191,9 @@ function TimetableSettingsForm({
   const initialRange = resolveTimelineRange(settings);
   const [timelineStart, setTimelineStart] = useState(initialRange.startMinutes);
   const [timelineEnd, setTimelineEnd] = useState(initialRange.endMinutes);
+  const [maxTimelineDays, setMaxTimelineDays] = useState<TimetableMaxDays>(
+    () => resolveMaxTimelineDays(settings.maxTimelineDays),
+  );
   const [timelineError, setTimelineError] = useState<string | null>(null);
   const selectedRange = parseTimelineRange(timelineStart, timelineEnd) ?? DEFAULT_TIMELINE_RANGE;
   const bandStartOptions = buildBandOptions(selectedRange, 0);
@@ -241,6 +248,10 @@ function TimetableSettingsForm({
   const timelineHint = labels.timetable_settings_timeline_hint ?? 'Visible hours of the execution timeline.';
   const timelineInvalid = labels.timetable_settings_timeline_invalid
     ?? 'End time must be at least one hour after the start time.';
+  const maxTimelineDaysLabel = labels.timetable_settings_max_timeline_days ?? 'Max timeline days';
+  const maxTimelineDaysHint = labels.timetable_settings_max_timeline_days_hint
+    ?? 'Maximum number of days selectable on the execution timeline (1–5 days).';
+  const daysUnitTemplate = labels.timetable_settings_days_unit ?? '%{days}d';
   const snapMinutesLabel = labels.timetable_settings_snap_minutes ?? 'Snap step';
   const snapMinutesHint = labels.timetable_settings_snap_minutes_hint ?? 'Increment used when placing, moving, or resizing slots on the timeline.';
   const defaultSlotDurationLabel = labels.timetable_settings_default_slot_duration ?? 'Default drop duration';
@@ -429,6 +440,7 @@ function TimetableSettingsForm({
       ...(timelineRangeChoice
         ? { timelineStartMinutes: timelineRangeChoice.startMinutes, timelineEndMinutes: timelineRangeChoice.endMinutes }
         : {}),
+      maxTimelineDays,
       ...(parsedLeftPaneWidth !== undefined ? { leftPaneWidth: parsedLeftPaneWidth } : {}),
       heavyInterruptTemplates: toPersistedTemplates(templates),
       ...(nextFixedBands !== undefined ? { fixedBands: nextFixedBands } : {}),
@@ -701,6 +713,28 @@ function TimetableSettingsForm({
                   {timelineError ? (
                     <span className="rk-timetable-settings-feedback is-error" role="alert">{timelineError}</span>
                   ) : null}
+                </div>
+
+                <label className="rk-timetable-settings-label" htmlFor={maxTimelineDaysId}>
+                  {maxTimelineDaysLabel}
+                </label>
+                <div className="rk-timetable-settings-control">
+                  <select
+                    id={maxTimelineDaysId}
+                    className="rk-timetable-settings-select"
+                    value={String(maxTimelineDays)}
+                    onChange={(event) => {
+                      const parsed = Number(event.target.value);
+                      setMaxTimelineDays(resolveMaxTimelineDays(parsed));
+                    }}
+                  >
+                    {TIMELINE_MAX_DAYS_OPTIONS.map((option) => (
+                      <option key={option} value={String(option)}>
+                        {daysUnitTemplate.replace('%{days}', String(option))}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="rk-timetable-settings-hint">{maxTimelineDaysHint}</span>
                 </div>
 
                 <label className="rk-timetable-settings-label" htmlFor={snapMinutesId}>{snapMinutesLabel}</label>

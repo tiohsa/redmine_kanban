@@ -16,14 +16,18 @@ import {
   needsRolloverConfirmation,
   parseTimetableDailyState,
   placeOrMoveSlot,
+  placeOrMoveSlotOnDate,
   prependExtraIssueId,
   removeDeletedIssues,
   removeSlot,
+  removeSlotOnDate,
   resizeSlot,
+  resizeSlotOnDate,
   resolveDefaultSlotDurationMinutes,
+  rolloverYesterdayOpenSlotsToToday,
   shouldAcceptIncomingState,
 } from '../../model/timetable/domain';
-import { resetStateForToday } from '../../model/timetable/rollover';
+import { pruneClosedYesterdaySlots, resetStateForToday } from '../../model/timetable/rollover';
 import type { TimelineRange, TimetableDailyState } from '../../model/timetable/types';
 
 type UseTimetableDailyStateOptions = {
@@ -33,6 +37,7 @@ type UseTimetableDailyStateOptions = {
   snapMinutes?: number;
   defaultSlotDurationMinutes?: number;
   timelineRange?: TimelineRange;
+  closedIssueIds?: ReadonlySet<number>;
 };
 
 type DailyStateSlot = {
@@ -43,11 +48,12 @@ type DailyStateSlot = {
 function resolveLoadedDailyState(
   storageKey: string,
   today: string,
+  closedIssueIds?: ReadonlySet<number>,
 ): { state: TimetableDailyState; needsPersist: boolean } {
   const loaded = readTimetableDailyState(storageKey, today);
   if (loaded.date !== today && !needsRolloverConfirmation(loaded, today)) {
     return {
-      state: resetStateForToday(today, Math.max(Date.now(), loaded.updatedAt + 1)),
+      state: resetStateForToday(today, Math.max(Date.now(), loaded.updatedAt + 1), loaded, closedIssueIds),
       needsPersist: true,
     };
   }
@@ -61,6 +67,7 @@ export function useTimetableDailyState({
   snapMinutes = DEFAULT_TIMELINE_SNAP_MINUTES,
   defaultSlotDurationMinutes = DEFAULT_SLOT_DURATION_MINUTES,
   timelineRange = DEFAULT_TIMELINE_RANGE,
+  closedIssueIds,
 }: UseTimetableDailyStateOptions) {
   const storageKey = useMemo(() => timetableDailyStorageKey(dataUrl, userId), [dataUrl, userId]);
   const syncSignature = `${storageKey}:${today}`;
@@ -82,7 +89,7 @@ export function useTimetableDailyState({
   const [lastSyncSignature, setLastSyncSignature] = useState(syncSignature);
   const [lastExternalRaw, setLastExternalRaw] = useState(externalRaw);
   const [slot, setSlot] = useState<DailyStateSlot>(() => {
-    const resolved = resolveLoadedDailyState(storageKey, today);
+    const resolved = resolveLoadedDailyState(storageKey, today, closedIssueIds);
     return {
       state: resolved.state,
       pendingPersist: resolved.needsPersist ? resolved.state : null,
@@ -92,7 +99,7 @@ export function useTimetableDailyState({
   const stateRef = useRef<TimetableDailyState>(state);
 
   if (lastSyncSignature !== syncSignature) {
-    const resolved = resolveLoadedDailyState(storageKey, today);
+    const resolved = resolveLoadedDailyState(storageKey, today, closedIssueIds);
     stateRef.current = resolved.state;
     setLastSyncSignature(syncSignature);
     setLastExternalRaw(externalRaw);
@@ -106,7 +113,7 @@ export function useTimetableDailyState({
       const incoming = parseTimetableDailyState(externalRaw, today);
       if (shouldAcceptIncomingState(state.updatedAt, incoming.updatedAt)) {
         if (incoming.date !== today && !needsRolloverConfirmation(incoming, today)) {
-          const reset = resetStateForToday(today, Math.max(Date.now(), incoming.updatedAt + 1));
+          const reset = resetStateForToday(today, Math.max(Date.now(), incoming.updatedAt + 1), incoming, closedIssueIds);
           stateRef.current = reset;
           setSlot({ state: reset, pendingPersist: reset });
         } else {
@@ -114,6 +121,17 @@ export function useTimetableDailyState({
           setSlot({ state: incoming, pendingPersist: null });
         }
       }
+    }
+  } else if (closedIssueIds && closedIssueIds.size > 0) {
+    const pruned = pruneClosedYesterdaySlots(
+      state,
+      today,
+      closedIssueIds,
+      Math.max(Date.now(), state.updatedAt + 1),
+    );
+    if (pruned !== state) {
+      stateRef.current = pruned;
+      setSlot({ state: pruned, pendingPersist: pruned });
     }
   }
 
@@ -164,23 +182,32 @@ export function useTimetableDailyState({
 
   const discardRolloverAndStartToday = useCallback(() => {
     updateState((current, now) => {
-      const reset = resetStateForToday(today, Math.max(now, current.updatedAt + 1));
+      const reset = resetStateForToday(today, Math.max(now, current.updatedAt + 1), current, closedIssueIds);
       return reset;
     });
-  }, [today, updateState]);
+  }, [closedIssueIds, today, updateState]);
 
   const finishRolloverAndStartToday = useCallback(() => {
     updateState((current, now) => {
-      const reset = resetStateForToday(today, Math.max(now, current.updatedAt + 1));
+      const reset = resetStateForToday(today, Math.max(now, current.updatedAt + 1), current, closedIssueIds);
       return reset;
     });
-  }, [today, updateState]);
+  }, [closedIssueIds, today, updateState]);
 
   const placeOrMove = useCallback(
     (issueId: number, startMinutes: number, durationMinutes?: number) => {
       requestBrowserNotificationPermission();
       const resolvedDuration = durationMinutes ?? resolveDefaultSlotDurationMinutes(defaultSlotDurationMinutes);
       updateState((current, now) => placeOrMoveSlot(current, issueId, startMinutes, resolvedDuration, now, snapMinutes, timelineRange));
+    },
+    [defaultSlotDurationMinutes, snapMinutes, timelineRange, updateState],
+  );
+
+  const placeOrMoveOnDate = useCallback(
+    (date: string, issueId: number, startMinutes: number, durationMinutes?: number) => {
+      requestBrowserNotificationPermission();
+      const resolvedDuration = durationMinutes ?? resolveDefaultSlotDurationMinutes(defaultSlotDurationMinutes);
+      updateState((current, now) => placeOrMoveSlotOnDate(current, date, issueId, startMinutes, resolvedDuration, now, snapMinutes, timelineRange));
     },
     [defaultSlotDurationMinutes, snapMinutes, timelineRange, updateState],
   );
@@ -192,9 +219,23 @@ export function useTimetableDailyState({
     [snapMinutes, timelineRange, updateState],
   );
 
+  const resizeOnDate = useCallback(
+    (date: string, issueId: number, nextDurationMinutes: number) => {
+      updateState((current, now) => resizeSlotOnDate(current, date, issueId, nextDurationMinutes, now, snapMinutes, timelineRange));
+    },
+    [snapMinutes, timelineRange, updateState],
+  );
+
   const remove = useCallback(
     (issueId: number) => {
       updateState((current, now) => removeSlot(current, issueId, now));
+    },
+    [updateState],
+  );
+
+  const removeOnDate = useCallback(
+    (date: string, issueId: number) => {
+      updateState((current, now) => removeSlotOnDate(current, date, issueId, now));
     },
     [updateState],
   );
@@ -220,6 +261,18 @@ export function useTimetableDailyState({
     [updateState],
   );
 
+  const rolloverYesterdayToToday = useCallback(
+    (targetClosedIssueIds?: ReadonlySet<number>) => {
+      updateState((current, now) => rolloverYesterdayOpenSlotsToToday(
+        current,
+        today,
+        targetClosedIssueIds ?? closedIssueIds,
+        now,
+      ));
+    },
+    [closedIssueIds, today, updateState],
+  );
+
   const rolloverPending = state.date !== today && needsRolloverConfirmation(state, today);
 
   return {
@@ -231,10 +284,14 @@ export function useTimetableDailyState({
     finishRolloverAndStartToday,
     updateState,
     placeOrMove,
+    placeOrMoveOnDate,
     resize,
+    resizeOnDate,
     remove,
+    removeOnDate,
     removeDeletedIssues: removeDeleted,
     clearUnclosed,
+    rolloverYesterdayToToday,
     prependExtraIssue,
   };
 }

@@ -401,3 +401,120 @@ describe('timetableDragInteraction with a configured timeline range', () => {
     expect(bottom).toMatchObject({ phase: 'dragging', previewStartMinutes: 1185 });
   });
 });
+
+describe('timetableDragInteraction multi-day columns', () => {
+  const range = { startMinutes: 540, endMinutes: 1080 };
+  const dropzone = { x: 376, y: 40, width: 570, height: 810 };
+  const dayColumns = [
+    { date: '2026-05-09', dropzoneRect: { x: 376, y: 40, width: 190, height: 810 } },
+    { date: '2026-05-10', dropzoneRect: { x: 566, y: 40, width: 190, height: 810 } },
+    { date: '2026-05-11', dropzoneRect: { x: 756, y: 40, width: 190, height: 810 } },
+  ];
+  const leftPane = { x: 0, y: 44, width: 320, height: 600 };
+
+  it('resolves target date on cross-day drag move and returns date on release', () => {
+    const pressed = startTimetableCardPress({
+      issueId: 10,
+      source: 'slot',
+      sourceDate: '2026-05-10',
+      pointerId: 1,
+      point: { x: 600, y: 130 },
+      offset: { x: 20, y: 0 },
+      durationMinutes: 45,
+    });
+    const overNextDay = advanceTimetablePointer(
+      pressed,
+      { x: 800, y: 130 },
+      dropzone,
+      0,
+      leftPane,
+      15,
+      range,
+      dayColumns,
+    );
+    expect(overNextDay).toMatchObject({ phase: 'dragging', previewDate: '2026-05-11', previewStartMinutes: 600 });
+
+    const finished = finishTimetablePointer(overNextDay);
+    expect(finished.action).toEqual({
+      kind: 'place_or_move',
+      issueId: 10,
+      startMinutes: 600,
+      durationMinutes: 45,
+      date: '2026-05-11',
+    });
+  });
+
+  it('preserves sourceDate for left-pane removal and date for slot resize, and cancels outside columns', () => {
+    const pressed = startTimetableCardPress({
+      issueId: 10,
+      source: 'slot',
+      sourceDate: '2026-05-09',
+      pointerId: 2,
+      point: { x: 420, y: 130 },
+      offset: { x: 10, y: 0 },
+      durationMinutes: 30,
+    });
+    const overLeft = advanceTimetablePointer(pressed, { x: 100, y: 150 }, dropzone, 0, leftPane, 15, range, dayColumns);
+    expect(finishTimetablePointer(overLeft).action).toEqual({ kind: 'remove_slot', issueId: 10, date: '2026-05-09' });
+
+    const overRail = advanceTimetablePointer(pressed, { x: 340, y: 150 }, dropzone, 0, leftPane, 15, range, dayColumns);
+    expect(finishTimetablePointer(overRail).action).toEqual({ kind: 'cancel' });
+
+    const resize = startTimetableResize({
+      issueId: 10,
+      date: '2026-05-11',
+      pointerId: 3,
+      startY: 130,
+      startMinutes: 600,
+      initialDurationMinutes: 30,
+    });
+    const resized = advanceTimetablePointer(resize, { x: 800, y: 175 }, dropzone, 0, leftPane, 15, range, dayColumns);
+    expect(finishTimetablePointer(resized).action).toEqual({
+      kind: 'resize',
+      issueId: 10,
+      durationMinutes: 60,
+      date: '2026-05-11',
+    });
+  });
+
+  it('rejects drops onto the yesterday column while allowing drags out of yesterday to today or future', () => {
+    const columnsWithRoles = [
+      { date: '2026-05-09', dropzoneRect: { x: 376, y: 40, width: 190, height: 810 }, role: 'yesterday' as const },
+      { date: '2026-05-10', dropzoneRect: { x: 566, y: 40, width: 190, height: 810 }, role: 'today' as const },
+      { date: '2026-05-11', dropzoneRect: { x: 756, y: 40, width: 190, height: 810 }, role: 'future' as const },
+    ];
+
+    const fromLeft = startTimetableCardPress({
+      issueId: 20,
+      source: 'left',
+      pointerId: 4,
+      point: { x: 100, y: 100 },
+      offset: { x: 20, y: 0 },
+      durationMinutes: 30,
+    });
+    const overYesterday = advanceTimetablePointer(fromLeft, { x: 420, y: 130 }, dropzone, 0, leftPane, 15, range, columnsWithRoles);
+    expect(overYesterday).toMatchObject({ phase: 'dragging', previewStartMinutes: null, previewDate: null });
+    expect(finishTimetablePointer(overYesterday).action).toEqual({ kind: 'cancel' });
+
+    const fromYesterday = startTimetableCardPress({
+      issueId: 30,
+      source: 'slot',
+      sourceDate: '2026-05-09',
+      pointerId: 5,
+      point: { x: 420, y: 130 },
+      offset: { x: 10, y: 0 },
+      durationMinutes: 30,
+    });
+    const overToday = advanceTimetablePointer(fromYesterday, { x: 640, y: 130 }, dropzone, 0, leftPane, 15, range, columnsWithRoles);
+    expect(finishTimetablePointer(overToday).action).toEqual({
+      kind: 'place_or_move',
+      issueId: 30,
+      startMinutes: 600,
+      durationMinutes: 30,
+      date: '2026-05-10',
+    });
+
+    const backToYesterday = advanceTimetablePointer(fromYesterday, { x: 430, y: 175 }, dropzone, 0, leftPane, 15, range, columnsWithRoles);
+    expect(finishTimetablePointer(backToYesterday).action).toEqual({ kind: 'cancel' });
+  });
+});

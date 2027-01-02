@@ -443,4 +443,28 @@ describe('TimetableRolloverAndSync', () => {
     expect(cssContent).toMatch(/\.rk-timetable-rollover-modal\s+\.rk-modal-actions\s+\.rk-btn\s*\{[^}]*white-space:\s*normal/);
     expect(cssContent).toMatch(/\.rk-timetable-rollover-modal\s+\.rk-modal-actions\s*\{[^}]*flex-wrap:\s*wrap/);
   });
+
+  it('preserves yesterday open slots in slotsByDate when discarding rollover modal unrecorded logs', () => {
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: YESTERDAY,
+      updatedAt: 100,
+      slots: {
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 45 },
+      },
+      dailyLogs: { '20': { unrecordedSeconds: 900, recordedSeconds: 0, extensionCount: 0 } },
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: '破棄して今日を開始' }));
+
+    const saved = JSON.parse(localStorage.getItem(DAILY_KEY)!);
+    expect(saved.date).toBe(TODAY);
+    expect(saved.slots).toEqual({});
+    expect(saved.dailyLogs).toEqual({});
+    expect(saved.slotsByDate?.[YESTERDAY]).toEqual({
+      '10': { issueId: 10, startMinutes: 600, durationMinutes: 45 },
+    });
+  });
 });

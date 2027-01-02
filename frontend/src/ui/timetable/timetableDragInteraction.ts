@@ -4,7 +4,7 @@ import {
   MIN_SLOT_DURATION_MINUTES,
 } from '../../model/timetable/defaults';
 import { DEFAULT_TIMELINE_RANGE, resolveLeftPaneWidth, snapToSlotStep } from '../../model/timetable/domain';
-import type { TimelineRange } from '../../model/timetable/types';
+import type { TimelineDayRole, TimelineRange } from '../../model/timetable/types';
 import type { Rect } from '../board/canvasGeometry';
 import { PIXELS_PER_MINUTE, timelineMinutesSpan, type TimetableHitTarget } from './timetableCanvasLayout';
 
@@ -19,6 +19,7 @@ export type TimetablePointerState =
   | {
     phase: 'pressed' | 'dragging';
     source: TimetableDragSource;
+    sourceDate?: string;
     issueId: number;
     pointerId: number;
     start: { x: number; y: number };
@@ -26,11 +27,13 @@ export type TimetablePointerState =
     offset: { x: number; y: number };
     durationMinutes: number;
     previewStartMinutes: number | null;
+    previewDate: string | null;
     previewRemoveOnLeftPane: boolean;
   }
   | {
     phase: 'resizing';
     issueId: number;
+    date?: string;
     pointerId: number;
     startY: number;
     startMinutes: number;
@@ -50,9 +53,9 @@ export type TimetablePointerAction =
   | { kind: 'none' }
   | { kind: 'cancel' }
   | { kind: 'click'; issueId: number; source: TimetableDragSource }
-  | { kind: 'place_or_move'; issueId: number; startMinutes: number; durationMinutes: number }
-  | { kind: 'remove_slot'; issueId: number }
-  | { kind: 'resize'; issueId: number; durationMinutes: number }
+  | { kind: 'place_or_move'; issueId: number; startMinutes: number; durationMinutes: number; date?: string }
+  | { kind: 'remove_slot'; issueId: number; date?: string }
+  | { kind: 'resize'; issueId: number; durationMinutes: number; date?: string }
   | { kind: 'resize_pane'; width: number };
 
 export function createTimetablePointerState(): TimetablePointerState {
@@ -62,6 +65,7 @@ export function createTimetablePointerState(): TimetablePointerState {
 export function startTimetableCardPress(params: {
   issueId: number;
   source: TimetableDragSource;
+  sourceDate?: string;
   pointerId: number;
   point: { x: number; y: number };
   offset: { x: number; y: number };
@@ -70,6 +74,7 @@ export function startTimetableCardPress(params: {
   return {
     phase: 'pressed',
     source: params.source,
+    ...(params.sourceDate ? { sourceDate: params.sourceDate } : {}),
     issueId: params.issueId,
     pointerId: params.pointerId,
     start: { x: params.point.x, y: params.point.y },
@@ -77,12 +82,14 @@ export function startTimetableCardPress(params: {
     offset: { x: params.offset.x, y: params.offset.y },
     durationMinutes: params.durationMinutes ?? DEFAULT_SLOT_DURATION_MINUTES,
     previewStartMinutes: null,
+    previewDate: null,
     previewRemoveOnLeftPane: false,
   };
 }
 
 export function startTimetableResize(params: {
   issueId: number;
+  date?: string;
   pointerId: number;
   startY: number;
   startMinutes: number;
@@ -91,6 +98,7 @@ export function startTimetableResize(params: {
   return {
     phase: 'resizing',
     issueId: params.issueId,
+    ...(params.date ? { date: params.date } : {}),
     pointerId: params.pointerId,
     startY: params.startY,
     startMinutes: params.startMinutes,
@@ -161,6 +169,21 @@ function isRemoveOnLeftPaneTarget(
   );
 }
 
+function findDayColumnAtX(
+  x: number,
+  dayColumns: ReadonlyArray<{ date: string; dropzoneRect: Rect; role?: TimelineDayRole }>,
+): { date: string; dropzoneRect: Rect; role?: TimelineDayRole } | null {
+  for (let index = 0; index < dayColumns.length; index += 1) {
+    const col = dayColumns[index];
+    const isLast = index === dayColumns.length - 1;
+    const inside = isLast
+      ? x >= col.dropzoneRect.x && x <= col.dropzoneRect.x + col.dropzoneRect.width
+      : x >= col.dropzoneRect.x && x < col.dropzoneRect.x + col.dropzoneRect.width;
+    if (inside) return col;
+  }
+  return null;
+}
+
 export function advanceTimetablePointer(
   state: TimetablePointerState,
   point: { x: number; y: number },
@@ -169,6 +192,7 @@ export function advanceTimetablePointer(
   leftPaneRect: Rect | null = null,
   snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
   range: TimelineRange = DEFAULT_TIMELINE_RANGE,
+  dayColumns?: ReadonlyArray<{ date: string; dropzoneRect: Rect; role?: TimelineDayRole }>,
 ): TimetablePointerState {
   if (state.phase === 'idle') return state;
 
@@ -204,15 +228,42 @@ export function advanceTimetablePointer(
   const previewRemoveOnLeftPane = nextPhase === 'dragging'
     ? isRemoveOnLeftPaneTarget(state.source, point, leftPaneRect)
     : false;
-  const previewStartMinutes = nextPhase === 'dragging' && !previewRemoveOnLeftPane
-    ? computeDropPreviewStartMinutes(point, state.offset.y, dropzoneRect, rightScroll, snapMinutes, range)
-    : null;
+  let previewStartMinutes: number | null = null;
+  let previewDate: string | null = null;
+  if (nextPhase === 'dragging' && !previewRemoveOnLeftPane) {
+    if (dayColumns && dayColumns.length > 0) {
+      const targetCol = findDayColumnAtX(point.x, dayColumns);
+      if (targetCol && targetCol.role !== 'yesterday') {
+        previewStartMinutes = computeDropPreviewStartMinutes(
+          point,
+          state.offset.y,
+          targetCol.dropzoneRect,
+          rightScroll,
+          snapMinutes,
+          range,
+        );
+        if (previewStartMinutes !== null) {
+          previewDate = targetCol.date || null;
+        }
+      }
+    } else {
+      previewStartMinutes = computeDropPreviewStartMinutes(
+        point,
+        state.offset.y,
+        dropzoneRect,
+        rightScroll,
+        snapMinutes,
+        range,
+      );
+    }
+  }
 
   return {
     ...state,
     phase: nextPhase,
     current: { x: point.x, y: point.y },
     previewStartMinutes,
+    previewDate,
     previewRemoveOnLeftPane,
   };
 }
@@ -241,6 +292,7 @@ export function finishTimetablePointer(state: TimetablePointerState): {
         kind: 'resize',
         issueId: state.issueId,
         durationMinutes: state.previewDurationMinutes,
+        ...(state.date ? { date: state.date } : {}),
       },
     };
   }
@@ -260,6 +312,7 @@ export function finishTimetablePointer(state: TimetablePointerState): {
       action: {
         kind: 'remove_slot',
         issueId: state.issueId,
+        ...(state.sourceDate ? { date: state.sourceDate } : {}),
       },
     };
   }
@@ -273,6 +326,7 @@ export function finishTimetablePointer(state: TimetablePointerState): {
       issueId: state.issueId,
       startMinutes: state.previewStartMinutes,
       durationMinutes: state.durationMinutes,
+      ...(state.previewDate ? { date: state.previewDate } : {}),
     },
   };
 }

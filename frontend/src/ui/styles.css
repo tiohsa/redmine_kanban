@@ -2712,6 +2712,11 @@ body.rk-kanban-fullwindow #redmine-kanban-root {
 #redmine-kanban-root .rk-timetable-exec-title { margin: 0; padding: 0; font-size: 16px; font-weight: 700; line-height: 1.25; color: var(--rk-text-primary); white-space: nowrap; }
 .rk-timetable-exec-header-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .rk-timetable-exec-header .rk-timetable-control-btn { height: 32px; box-sizing: border-box; }
+.rk-timetable-days-switcher { display: inline-flex; align-items: center; border: 1px solid var(--rk-border-control); border-radius: 6px; overflow: hidden; background: var(--rk-bg-control); flex-shrink: 0; }
+.rk-timetable-days-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; min-width: 34px; padding: 0 8px; border: 0; border-right: 1px solid var(--rk-border-control); background: transparent; color: var(--rk-text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.rk-timetable-days-btn:last-child { border-right: 0; }
+.rk-timetable-days-btn:hover { background: var(--rk-bg-hover); color: var(--rk-text-primary); }
+.rk-timetable-days-btn.is-active { background: var(--rk-bg-accent-soft); color: var(--rk-brand-blue); font-weight: 700; }
 .rk-timetable-header-divider { width: 1px; height: 22px; background: var(--rk-border); margin: 0 2px; flex-shrink: 0; }
 .rk-timetable-icon-btn { width: 32px; height: 32px; padding: 0; justify-content: center; flex-shrink: 0; }
 .rk-timetable-icon-btn.is-lightning { color: #f59e0b; }

@@ -8,15 +8,21 @@ import {
 } from './defaults';
 import {
   assignExtraIssueColumnIndex,
+  buildTimelineDayColumns,
   clearAllSlots,
   clearUnclosedSlots,
   countSlotsOutsideRange,
   detectOverlappingIssueIds,
+  extractSlotsByDate,
   filterSlotsWithinRange,
   floorToSlotStep,
+  getAllScheduledIssueIds,
+  getSlotsForDate,
+  getYesterdayOpenSlots,
   minutesToRedmineHours,
   needsRolloverConfirmation,
   parseAutoShiftOnHeavyInterrupt,
+  parseMaxTimelineDays,
   parseTimetableDailyState,
   parseTimetableSettings,
   parseSnapMinutes,
@@ -24,19 +30,26 @@ import {
   parseTimelineRange,
   placeHeavyInterruptSlot,
   placeOrMoveSlot,
+  placeOrMoveSlotOnDate,
   prependExtraIssueId,
   removeDeletedIssues,
   removeSlot,
+  removeSlotOnDate,
   resizeSlot,
+  resizeSlotOnDate,
   resolveAutoShiftOnHeavyInterrupt,
   resolveDefaultSlotDurationMinutes,
   resolveDefaultTargetStatusIds,
+  resolveDisplayTimelineDays,
   resolveEffectiveFixedBands,
   resolveLeftPaneWidth,
+  resolveMaxTimelineDays,
   resolveOrderedTargetStatusIds,
   resolveSnapMinutes,
   resolveTimelineRange,
+  rolloverYesterdayOpenSlotsToToday,
   roundUpToFiveMinutes,
+  shiftIsoDate,
   shouldAcceptIncomingState,
   snapToQuarterHour,
   snapToSlotStep,
@@ -850,5 +863,223 @@ describe('heavy interruption auto-shift settings and placement', () => {
 
     expect(early).toEqual({ state: base, placed: false, reason: 'out_of_range' });
     expect(late).toEqual({ state: base, placed: false, reason: 'out_of_range' });
+  });
+});
+
+describe('multi-day timeline settings, columns, and slotsByDate', () => {
+  it('parses maxTimelineDays 1..5 and falls back to 5 for missing or invalid values', () => {
+    expect(parseMaxTimelineDays(1)).toBe(1);
+    expect(parseMaxTimelineDays(3)).toBe(3);
+    expect(parseMaxTimelineDays(5)).toBe(5);
+    expect(parseMaxTimelineDays(0)).toBeUndefined();
+    expect(parseMaxTimelineDays(6)).toBeUndefined();
+    expect(parseMaxTimelineDays(2.5)).toBeUndefined();
+    expect(parseMaxTimelineDays('3')).toBeUndefined();
+    expect(parseMaxTimelineDays(undefined)).toBeUndefined();
+    expect(resolveMaxTimelineDays(undefined)).toBe(5);
+    expect(resolveMaxTimelineDays(4)).toBe(4);
+    expect(resolveMaxTimelineDays(9)).toBe(5);
+
+    const parsedValid = parseTimetableSettings(JSON.stringify({
+      version: 1,
+      updatedAt: 50,
+      maxTimelineDays: 3,
+      targetStatusIds: [2],
+    }), statuses);
+    expect(parsedValid.maxTimelineDays).toBe(3);
+
+    const parsedInvalid = parseTimetableSettings(JSON.stringify({
+      version: 1,
+      updatedAt: 50,
+      maxTimelineDays: 6,
+      targetStatusIds: [2],
+    }), statuses);
+    expect(parsedInvalid.maxTimelineDays).toBeUndefined();
+    expect(parsedInvalid.targetStatusIds).toEqual([2]);
+
+    expect(resolveDisplayTimelineDays(undefined, 5)).toBe(1);
+    expect(resolveDisplayTimelineDays(4, 5)).toBe(4);
+    expect(resolveDisplayTimelineDays(5, 3)).toBe(3);
+    expect(resolveDisplayTimelineDays(0, 4)).toBe(1);
+    expect(resolveDisplayTimelineDays(9, 2)).toBe(1);
+
+    const parsedDisplay = parseTimetableSettings(JSON.stringify({
+      version: 1,
+      updatedAt: 60,
+      maxTimelineDays: 4,
+      displayTimelineDays: 3,
+      targetStatusIds: [2],
+    }), statuses);
+    expect(parsedDisplay.maxTimelineDays).toBe(4);
+    expect(parsedDisplay.displayTimelineDays).toBe(3);
+  });
+
+  it('shifts ISO dates deterministically in UTC across month, year, and leap day boundaries', () => {
+    expect(shiftIsoDate('2026-05-01', -1)).toBe('2026-04-30');
+    expect(shiftIsoDate('2027-01-01', -1)).toBe('2026-12-31');
+    expect(shiftIsoDate('2024-02-28', 1)).toBe('2024-02-29');
+    expect(shiftIsoDate('2024-03-01', -1)).toBe('2024-02-29');
+    expect(shiftIsoDate('invalid', 1)).toBe('invalid');
+    expect(shiftIsoDate('2026-02-30', 1)).toBe('2026-02-30');
+  });
+
+  it('builds day columns for 1..5 days and clamps requestedDays to 1..maxTimelineDays', () => {
+    expect(buildTimelineDayColumns('2026-05-10', 1, 5)).toEqual([
+      { date: '2026-05-10', offsetDays: 0, role: 'today' },
+    ]);
+    expect(buildTimelineDayColumns('2026-05-10', 2, 5)).toEqual([
+      { date: '2026-05-09', offsetDays: -1, role: 'yesterday' },
+      { date: '2026-05-10', offsetDays: 0, role: 'today' },
+    ]);
+    expect(buildTimelineDayColumns('2026-05-10', 3, 5)).toEqual([
+      { date: '2026-05-09', offsetDays: -1, role: 'yesterday' },
+      { date: '2026-05-10', offsetDays: 0, role: 'today' },
+      { date: '2026-05-11', offsetDays: 1, role: 'future' },
+    ]);
+    expect(buildTimelineDayColumns('2026-05-10', 4, 5)).toEqual([
+      { date: '2026-05-09', offsetDays: -1, role: 'yesterday' },
+      { date: '2026-05-10', offsetDays: 0, role: 'today' },
+      { date: '2026-05-11', offsetDays: 1, role: 'future' },
+      { date: '2026-05-12', offsetDays: 2, role: 'future' },
+    ]);
+    expect(buildTimelineDayColumns('2026-05-10', 5, 5)).toEqual([
+      { date: '2026-05-09', offsetDays: -1, role: 'yesterday' },
+      { date: '2026-05-10', offsetDays: 0, role: 'today' },
+      { date: '2026-05-11', offsetDays: 1, role: 'future' },
+      { date: '2026-05-12', offsetDays: 2, role: 'future' },
+      { date: '2026-05-13', offsetDays: 3, role: 'future' },
+    ]);
+
+    expect(buildTimelineDayColumns('2026-05-10', 5, 3)).toHaveLength(3);
+    expect(buildTimelineDayColumns('2026-05-10', 0, 5)).toEqual([
+      { date: '2026-05-10', offsetDays: 0, role: 'today' },
+    ]);
+    expect(buildTimelineDayColumns('2026-05-10', Number.NaN, 5)).toEqual([
+      { date: '2026-05-10', offsetDays: 0, role: 'today' },
+    ]);
+  });
+
+  it('places, moves across dates enforcing 1 issue = 1 slot, resizes, and removes slots per date', () => {
+    const base: TimetableDailyState = {
+      ...createEmptyTimetableDailyState('2026-05-10', 100),
+      dailyLogs: { '10': { unrecordedSeconds: 120, recordedSeconds: 60, extensionCount: 1 } },
+      timer: { mode: 'focus', issueId: 10, returnIssueId: null, startedAt: 50 },
+    };
+
+    let state = placeOrMoveSlotOnDate(base, '2026-05-10', 10, 600, 30, 110);
+    state = placeOrMoveSlotOnDate(state, '2026-05-09', 20, 630, 45, 120);
+    state = placeOrMoveSlotOnDate(state, '2026-05-11', 30, 540, 60, 130);
+
+    expect(getSlotsForDate(state, '2026-05-10')['10']).toEqual({ issueId: 10, startMinutes: 600, durationMinutes: 30 });
+    expect(getSlotsForDate(state, '2026-05-09')['20']).toEqual({ issueId: 20, startMinutes: 630, durationMinutes: 45 });
+    expect(getSlotsForDate(state, '2026-05-11')['30']).toEqual({ issueId: 30, startMinutes: 540, durationMinutes: 60 });
+    expect(getAllScheduledIssueIds(state)).toEqual(new Set([10, 20, 30]));
+
+    const moved = placeOrMoveSlotOnDate(state, '2026-05-11', 20, 667, 45, 140, 15);
+    expect(getSlotsForDate(moved, '2026-05-09')['20']).toBeUndefined();
+    expect(getSlotsForDate(moved, '2026-05-11')['20']).toEqual({ issueId: 20, startMinutes: 660, durationMinutes: 45 });
+    expect(moved.slots).toEqual(state.slots);
+    expect(moved.dailyLogs).toEqual(base.dailyLogs);
+    expect(moved.timer).toEqual(base.timer);
+
+    const resized = resizeSlotOnDate(moved, '2026-05-11', 30, 90, 150, 15);
+    expect(getSlotsForDate(resized, '2026-05-11')['30'].durationMinutes).toBe(90);
+    expect(resizeSlotOnDate(resized, '2026-05-11', 999, 60, 160)).toBe(resized);
+    expect(resizeSlotOnDate(resized, '2026-05-11', 30, 94, 165, 15)).toBe(resized);
+
+    const removed = removeSlotOnDate(resized, '2026-05-11', 20, 170);
+    expect(getSlotsForDate(removed, '2026-05-11')['20']).toBeUndefined();
+    expect(getSlotsForDate(removed, '2026-05-11')['30']).toEqual({ issueId: 30, startMinutes: 540, durationMinutes: 90 });
+
+    const deleted = removeDeletedIssues(removed, [30], 180);
+    expect(deleted.slotsByDate).toBeUndefined();
+    expect(deleted.slots).toEqual({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
+  });
+
+  it('preserves legacy single-day slots and round-trips slotsByDate while deduplicating issues across dates', () => {
+    const legacy = parseTimetableDailyState(JSON.stringify({
+      version: 1,
+      date: '2026-05-10',
+      updatedAt: 200,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }), '2026-05-10');
+    expect(legacy.slots).toEqual({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
+    expect(legacy.slotsByDate).toBeUndefined();
+    expect(extractSlotsByDate(legacy)).toEqual({
+      '2026-05-10': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+    });
+
+    const multi = parseTimetableDailyState(JSON.stringify({
+      version: 1,
+      date: '2026-05-10',
+      updatedAt: 300,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      slotsByDate: {
+        '2026-05-09': {
+          '10': { issueId: 10, startMinutes: 540, durationMinutes: 30 },
+          '20': { issueId: 20, startMinutes: 630, durationMinutes: 30 },
+        },
+        '2026-05-11': {
+          '20': { issueId: 20, startMinutes: 700, durationMinutes: 45 },
+          '30': { issueId: 30, startMinutes: 780, durationMinutes: 30 },
+        },
+        'not-a-date': {
+          '40': { issueId: 40, startMinutes: 540, durationMinutes: 30 },
+        },
+      },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }), '2026-05-10');
+
+    expect(multi.slots).toEqual({ '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } });
+    expect(multi.slotsByDate).toEqual({
+      '2026-05-10': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      '2026-05-11': {
+        '20': { issueId: 20, startMinutes: 700, durationMinutes: 45 },
+        '30': { issueId: 30, startMinutes: 780, durationMinutes: 30 },
+      },
+    });
+  });
+
+  it('keeps other dates intact when clearAllSlots or clearUnclosedSlots runs on the active day', () => {
+    let state = createEmptyTimetableDailyState('2026-05-10', 100);
+    state = placeOrMoveSlotOnDate(state, '2026-05-09', 1, 540, 30, 110);
+    state = placeOrMoveSlotOnDate(state, '2026-05-10', 2, 600, 30, 120);
+    state = placeOrMoveSlotOnDate(state, '2026-05-10', 3, 660, 30, 130);
+    state = placeOrMoveSlotOnDate(state, '2026-05-11', 4, 720, 30, 140);
+
+    const clearedOpen = clearUnclosedSlots(state, new Set([3]), 150);
+    expect(Object.keys(clearedOpen.slots)).toEqual(['3']);
+    expect(Object.keys(getSlotsForDate(clearedOpen, '2026-05-09'))).toEqual(['1']);
+    expect(Object.keys(getSlotsForDate(clearedOpen, '2026-05-11'))).toEqual(['4']);
+
+    const clearedAll = clearAllSlots(clearedOpen, 160);
+    expect(clearedAll.slots).toEqual({});
+    expect(Object.keys(getSlotsForDate(clearedAll, '2026-05-09'))).toEqual(['1']);
+    expect(Object.keys(getSlotsForDate(clearedAll, '2026-05-11'))).toEqual(['4']);
+  });
+
+  it('rolls over yesterday open slots to today preserving times while excluding closed issues', () => {
+    let state = createEmptyTimetableDailyState('2026-05-10', 100);
+    state = placeOrMoveSlotOnDate(state, '2026-05-09', 10, 600, 45, 110);
+    state = placeOrMoveSlotOnDate(state, '2026-05-09', 11, 660, 30, 120);
+    state = placeOrMoveSlotOnDate(state, '2026-05-10', 20, 600, 30, 130);
+
+    expect(getYesterdayOpenSlots(state, '2026-05-10', new Set([11]))).toEqual([
+      { issueId: 10, startMinutes: 600, durationMinutes: 45 },
+    ]);
+
+    const rolled = rolloverYesterdayOpenSlotsToToday(state, '2026-05-10', new Set([11]), 200);
+    expect(rolled.slots).toEqual({
+      '10': { issueId: 10, startMinutes: 600, durationMinutes: 45 },
+      '20': { issueId: 20, startMinutes: 600, durationMinutes: 30 },
+    });
+    expect(getSlotsForDate(rolled, '2026-05-09')).toEqual({
+      '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 },
+    });
+
+    expect(rolloverYesterdayOpenSlotsToToday(rolled, '2026-05-10', new Set([11]), 300)).toBe(rolled);
   });
 });

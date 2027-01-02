@@ -841,4 +841,245 @@ describe('TimetableExecutionView', () => {
     const execRule = cssContent.match(/\.rk-timetable-exec\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(execRule).not.toMatch(/overflow:\s*hidden/);
   });
+
+  it('syncs header day switcher buttons with maxTimelineDays, clamps active selection, and persists changes', () => {
+    const onChangeDisplayTimelineDays = vi.fn();
+    const baseSettings = {
+      version: 1 as const,
+      updatedAt: 100,
+      intakeIssueId: null,
+      defaultActivityId: null,
+      startStatusId: null,
+      completeStatusId: null,
+      targetStatusIds: [2],
+      maxTimelineDays: 3 as const,
+      displayTimelineDays: 3 as const,
+    };
+    const emptyDaily = {
+      version: 1 as const,
+      date: TODAY,
+      updatedAt: 100,
+      slots: {},
+      dailyLogs: {},
+      timer: { mode: 'idle' as const, issueId: null, returnIssueId: null, startedAt: null },
+    };
+
+    const view = render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={baseSettings}
+        dailyState={emptyDaily}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onChangeDisplayTimelineDays={onChangeDisplayTimelineDays}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('timetable-days-btn-1').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('timetable-days-btn-3').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('timetable-days-btn-4')).toBeNull();
+    expect(screen.getByTestId('timetable-day-headers').textContent).toContain('Yesterday');
+    expect(screen.getByTestId('timetable-day-headers').textContent).toContain('Today');
+    expect(screen.getByTestId('timetable-day-headers').textContent).toContain('+1d');
+
+    fireEvent.click(screen.getByTestId('timetable-days-btn-2'));
+    expect(onChangeDisplayTimelineDays).toHaveBeenCalledWith(2);
+
+    view.rerender(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{ ...baseSettings, maxTimelineDays: 2 }}
+        dailyState={emptyDaily}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onChangeDisplayTimelineDays={onChangeDisplayTimelineDays}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('timetable-days-btn-2').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('timetable-days-btn-3')).toBeNull();
+    expect(screen.getByTestId('timetable-day-headers').textContent).toContain('Yesterday');
+    expect(screen.getByTestId('timetable-day-headers').textContent).toContain('Today');
+    expect(screen.getByTestId('timetable-day-headers').textContent).not.toContain('+1d');
+  });
+
+  it('excludes issues scheduled on another day when filtering unplaced cards only', () => {
+    render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          maxTimelineDays: 3,
+          displayTimelineDays: 3,
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          slotsByDate: {
+            '2027-01-01': {
+              '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+            },
+          },
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '未配置のみ' }));
+    expect(screen.queryByTestId('timetable-left-card-10')).toBeNull();
+    expect(screen.getByTestId('timetable-left-card-40')).toBeTruthy();
+  });
+
+  it('shows the top yesterday rollover button when open slots exist on yesterday and moves them to today', () => {
+    const onRolloverYesterdayToToday = vi.fn();
+    const onClearUnclosed = vi.fn();
+    const view = render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          slotsByDate: {
+            '2026-12-30': {
+              '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+              '20': { issueId: 20, startMinutes: 660, durationMinutes: 30 },
+            },
+          },
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={onClearUnclosed}
+        onRolloverYesterdayToToday={onRolloverYesterdayToToday}
+      />,
+    );
+
+    const rolloverBtn = screen.getByTestId('timetable-rollover-yesterday-btn');
+    expect(rolloverBtn.textContent).toContain('(1)');
+    fireEvent.click(rolloverBtn);
+    expect(onRolloverYesterdayToToday).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 200,
+          slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={onClearUnclosed}
+        onRolloverYesterdayToToday={onRolloverYesterdayToToday}
+      />,
+    );
+    expect(screen.queryByTestId('timetable-rollover-yesterday-btn')).toBeNull();
+  });
+
+  it('excludes closed yesterday slots from outOfRangeCount while still counting open out-of-range slots', () => {
+    render(
+      <TimetableExecutionView
+        data={SAMPLE_BOARD}
+        today={TODAY}
+        settings={{
+          version: 1,
+          updatedAt: 100,
+          intakeIssueId: null,
+          defaultActivityId: null,
+          startStatusId: null,
+          completeStatusId: null,
+          targetStatusIds: [2],
+          maxTimelineDays: 2,
+          displayTimelineDays: 2,
+          timelineStartMinutes: 600,
+          timelineEndMinutes: 960,
+          fixedBands: [],
+        }}
+        dailyState={{
+          version: 1,
+          date: TODAY,
+          updatedAt: 100,
+          slots: {},
+          slotsByDate: {
+            '2026-12-30': {
+              // Both outside 10:00–16:00 (600–960): #20 is closed (excluded), #10 is open (counted).
+              '20': { issueId: 20, startMinutes: 540, durationMinutes: 30 },
+              '10': { issueId: 10, startMinutes: 1000, durationMinutes: 30 },
+            },
+          },
+          dailyLogs: {},
+          timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+        }}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onChangeDisplayTimelineDays={() => {}}
+        onPlaceOrMoveSlot={() => {}}
+        onResizeSlot={() => {}}
+        onRemoveSlot={() => {}}
+        onClearUnclosed={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('timetable-out-of-range-notice').textContent).toBe(
+      '1 item(s) are outside the timeline range and hidden.',
+    );
+  });
 });

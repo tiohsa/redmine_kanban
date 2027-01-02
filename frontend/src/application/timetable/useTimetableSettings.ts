@@ -9,11 +9,16 @@ import {
   timetableSettingsStorageKey,
   writeTimetableSettings,
 } from '../../infrastructure/storage/timetableStorage';
-import { parseTimetableSettings, shouldAcceptIncomingState } from '../../model/timetable/domain';
+import {
+  parseTimetableSettings,
+  resolveDisplayTimelineDays,
+  shouldAcceptIncomingState,
+} from '../../model/timetable/domain';
 import {
   TIMETABLE_SCHEMA_VERSION,
   type IntakeIssueValidation,
   type TimetableActivity,
+  type TimetableMaxDays,
   type TimetableSettings,
   type TimetableStatusOption,
 } from '../../model/timetable/types';
@@ -203,8 +208,13 @@ export function useTimetableSettings({
   }, [dataUrl, resetVerification]);
 
   const saveSettings = useCallback((draft: TimetableSettingsDraft): TimetableSettings => {
+    const rawDisplayDays = draft.displayTimelineDays ?? settings.displayTimelineDays;
+    const clampedDisplayDays = rawDisplayDays !== undefined
+      ? resolveDisplayTimelineDays(rawDisplayDays, draft.maxTimelineDays ?? settings.maxTimelineDays)
+      : undefined;
     const next: TimetableSettings = {
       ...draft,
+      ...(clampedDisplayDays !== undefined ? { displayTimelineDays: clampedDisplayDays } : {}),
       version: TIMETABLE_SCHEMA_VERSION,
       updatedAt: Math.max(Date.now(), settings.updatedAt + 1),
     };
@@ -213,7 +223,22 @@ export function useTimetableSettings({
     }
     setSettings(next);
     return next;
-  }, [settings.updatedAt, storageKey]);
+  }, [settings.displayTimelineDays, settings.maxTimelineDays, settings.updatedAt, storageKey]);
+
+  const updateDisplayTimelineDays = useCallback((days: TimetableMaxDays): TimetableSettings => {
+    const clampedDays = resolveDisplayTimelineDays(days, settings.maxTimelineDays);
+    const next: TimetableSettings = {
+      ...settings,
+      displayTimelineDays: clampedDays,
+      version: TIMETABLE_SCHEMA_VERSION,
+      updatedAt: Math.max(Date.now(), settings.updatedAt + 1),
+    };
+    if (writeTimetableSettings(storageKey, next)) {
+      setLastExternalRaw(JSON.stringify(next));
+    }
+    setSettings(next);
+    return next;
+  }, [settings, storageKey]);
 
   const updateLeftPaneWidth = useCallback((width: number | undefined): TimetableSettings => {
     const { leftPaneWidth: _previousWidth, ...rest } = settings;
@@ -240,6 +265,7 @@ export function useTimetableSettings({
     verifyIntakeIssue,
     resetVerification,
     saveSettings,
+    updateDisplayTimelineDays,
     updateLeftPaneWidth,
   };
 }

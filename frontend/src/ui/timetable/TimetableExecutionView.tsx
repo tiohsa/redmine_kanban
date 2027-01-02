@@ -3,20 +3,28 @@ import type { RecordingPopoverState } from '../../application/timetable/useTimet
 import type { BoardData, BoardIssueEntity, Issue } from '../../model/board/types';
 import {
   assignExtraIssueColumnIndex,
-  resolveEffectiveFixedBands,
-  resolveOrderedTargetStatusIds,
+  buildTimelineDayColumns,
   countSlotsOutsideRange,
   filterBandsWithinRange,
+  getAllScheduledIssueIds,
+  getSlotsForDate,
+  getYesterdayOpenSlots,
   resolveDefaultSlotDurationMinutes,
+  resolveDisplayTimelineDays,
+  resolveEffectiveFixedBands,
+  resolveMaxTimelineDays,
+  resolveOrderedTargetStatusIds,
   resolveSnapMinutes,
   resolveTimelineRange,
 } from '../../model/timetable/domain';
+import { DEFAULT_DISPLAY_TIMELINE_DAYS } from '../../model/timetable/defaults';
 import { sortIssues, type SortConfig } from '../../model/view/sort';
 import { buildHeavyInterruptDefaultSubject, formatElapsedClock } from '../../model/timetable/timer';
 import type { RolloverSummary } from '../../model/timetable/rollover';
 import type {
   HeavyInterruptTemplate,
   TimetableDailyState,
+  TimetableMaxDays,
   TimetableSettings,
 } from '../../model/timetable/types';
 import type { CardDisplayMode, KanbanColorTheme } from '../useKanbanPreferences';
@@ -56,10 +64,15 @@ type Props = {
   onStartRolloverRecording?: () => void;
   onBack: () => void;
   onOpenSettings: () => void;
+  onChangeDisplayTimelineDays?: (days: TimetableMaxDays) => void;
   onPlaceOrMoveSlot: (issueId: number, startMinutes: number, durationMinutes?: number) => void;
+  onPlaceOrMoveSlotOnDate?: (date: string, issueId: number, startMinutes: number, durationMinutes?: number) => void;
   onResizeSlot: (issueId: number, nextDurationMinutes: number) => void;
+  onResizeSlotOnDate?: (date: string, issueId: number, nextDurationMinutes: number) => void;
   onRemoveSlot: (issueId: number) => void;
+  onRemoveSlotOnDate?: (date: string, issueId: number) => void;
   onClearUnclosed: (closedIssueIds: ReadonlySet<number>) => void;
+  onRolloverYesterdayToToday?: (closedIssueIds: ReadonlySet<number>) => void;
   onChangeLeftPaneWidth?: (width: number | undefined) => void;
   busyIssueIds?: ReadonlySet<number>;
   onView?: (issueId: number) => void;
@@ -118,10 +131,15 @@ export function TimetableExecutionView({
   onStartRolloverRecording = () => {},
   onBack,
   onOpenSettings,
+  onChangeDisplayTimelineDays,
   onPlaceOrMoveSlot,
+  onPlaceOrMoveSlotOnDate,
   onResizeSlot,
+  onResizeSlotOnDate,
   onRemoveSlot,
+  onRemoveSlotOnDate,
   onClearUnclosed,
+  onRolloverYesterdayToToday,
   onChangeLeftPaneWidth,
   busyIssueIds,
   onView,
@@ -153,7 +171,23 @@ export function TimetableExecutionView({
   const [heavySubject, setHeavySubject] = useState('');
   const [expandedIssueIds, setExpandedIssueIds] = useState<ReadonlySet<number>>(() => new Set());
   const [previewLeftPaneWidth, setPreviewLeftPaneWidth] = useState<number | null>(null);
+  const [localDisplayDays, setLocalDisplayDays] = useState<TimetableMaxDays>(DEFAULT_DISPLAY_TIMELINE_DAYS);
   const heavySelectedRef = useRef<string | null>(null);
+
+  const maxTimelineDays = resolveMaxTimelineDays(settings.maxTimelineDays);
+  const effectiveDisplayDays = resolveDisplayTimelineDays(
+    onChangeDisplayTimelineDays ? settings.displayTimelineDays : localDisplayDays,
+    maxTimelineDays,
+  );
+  const dayOptions = useMemo<TimetableMaxDays[]>(
+    () => Array.from({ length: maxTimelineDays }, (_, index) => (index + 1) as TimetableMaxDays),
+    [maxTimelineDays],
+  );
+  const dayColumns = useMemo(
+    () => buildTimelineDayColumns(today, effectiveDisplayDays, maxTimelineDays),
+    [effectiveDisplayDays, maxTimelineDays, today],
+  );
+  const scheduledIssueIds = useMemo(() => getAllScheduledIssueIds(dailyState), [dailyState]);
 
   const entityById = useMemo(() => {
     const map = new Map<number, BoardIssueEntity>();
@@ -181,6 +215,10 @@ export function TimetableExecutionView({
     }
     return set;
   }, [columnById, data.entities]);
+  const yesterdayOpenCount = useMemo(
+    () => getYesterdayOpenSlots(dailyState, today, closedIssueIds).length,
+    [closedIssueIds, dailyState, today],
+  );
 
   const rootIssues = useMemo(() => {
     const rootIds = data.tree?.root_ids ?? [];
@@ -242,7 +280,7 @@ export function TimetableExecutionView({
         : columnTargetIssues;
       const allIssues = [...prepended, ...sortedTargets];
       const displayedIssues = unplacedOnly
-        ? allIssues.filter((issue) => !dailyState.slots[String(issue.id)])
+        ? allIssues.filter((issue) => !scheduledIssueIds.has(issue.id))
         : allIssues;
 
       return {
@@ -257,13 +295,13 @@ export function TimetableExecutionView({
     boardColumns,
     columnById,
     dailyState.extraIssueIds,
-    dailyState.slots,
     entityById,
     filteredIssueIds,
     labels.timetable_exec_title,
     orderedTargetStatusIds,
     priorityRank,
     rootIssues,
+    scheduledIssueIds,
     sortConfig,
     unplacedOnly,
   ]);
@@ -282,11 +320,19 @@ export function TimetableExecutionView({
 
   const fixedBands = useMemo(() => resolveEffectiveFixedBands(settings, labels), [labels, settings]);
   const timelineRange = useMemo(() => resolveTimelineRange(settings), [settings]);
-  const outOfRangeCount = useMemo(
-    () => countSlotsOutsideRange(dailyState.slots, timelineRange)
-      + (fixedBands.length - filterBandsWithinRange(fixedBands, timelineRange).length),
-    [dailyState.slots, fixedBands, timelineRange],
-  );
+  const outOfRangeCount = useMemo(() => {
+    let slotOut = 0;
+    for (const col of dayColumns) {
+      const colSlots = getSlotsForDate(dailyState, col.date);
+      const visibleSlots = col.role === 'yesterday'
+        ? Object.fromEntries(
+          Object.entries(colSlots).filter(([, slot]) => !closedIssueIds.has(slot.issueId)),
+        )
+        : colSlots;
+      slotOut += countSlotsOutsideRange(visibleSlots, timelineRange);
+    }
+    return slotOut + (fixedBands.length - filterBandsWithinRange(fixedBands, timelineRange).length);
+  }, [closedIssueIds, dailyState, dayColumns, fixedBands, timelineRange]);
 
   const toggleSubtasks = (issueId: number) => {
     setExpandedIssueIds((previous) => {
@@ -351,9 +397,49 @@ export function TimetableExecutionView({
             <h2 className="rk-timetable-exec-title">
               {`${labels.timetable_exec_title ?? "Today's Execution"} (${today} 09:00–18:00)`}
             </h2>
+            <div
+              className="rk-timetable-days-switcher"
+              role="group"
+              aria-label={labels.timetable_days_switcher_label ?? 'Timeline days'}
+              data-testid="timetable-days-switcher"
+            >
+              {dayOptions.map((days) => {
+                const active = days === effectiveDisplayDays;
+                const unitTemplate = labels.timetable_settings_days_unit ?? '%{days}d';
+                return (
+                  <button
+                    key={days}
+                    type="button"
+                    className={`rk-timetable-days-btn${active ? ' is-active' : ''}`}
+                    aria-pressed={active}
+                    data-testid={`timetable-days-btn-${days}`}
+                    onClick={() => {
+                      if (onChangeDisplayTimelineDays) {
+                        onChangeDisplayTimelineDays(days);
+                      } else {
+                        setLocalDisplayDays(days);
+                      }
+                    }}
+                  >
+                    {unitTemplate.replace('%{days}', String(days))}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="rk-timetable-exec-header-right">
+            {yesterdayOpenCount > 0 && onRolloverYesterdayToToday ? (
+              <button
+                type="button"
+                className="rk-timetable-control-btn is-active"
+                data-testid="timetable-rollover-yesterday-btn"
+                onClick={() => onRolloverYesterdayToToday(closedIssueIds)}
+              >
+                {(labels.timetable_rollover_move_to_today ?? "Move yesterday's open (%{count}) to today")
+                  .replace('%{count}', String(yesterdayOpenCount))}
+              </button>
+            ) : null}
             {retryQueueCount > 0 && onOpenRetryQueue ? (
               <button
                 type="button"
@@ -589,6 +675,7 @@ export function TimetableExecutionView({
           </>
         )}
         dailyState={dailyState}
+        dayColumns={dayColumns}
         fixedBands={fixedBands}
         closedIssueIds={closedIssueIds}
         expandedIssueIds={expandedIssueIds}
@@ -602,8 +689,11 @@ export function TimetableExecutionView({
         timelineRange={timelineRange}
         onToggleSubtasks={toggleSubtasks}
         onPlaceOrMoveSlot={onPlaceOrMoveSlot}
+        onPlaceOrMoveSlotOnDate={onPlaceOrMoveSlotOnDate}
         onResizeSlot={onResizeSlot}
+        onResizeSlotOnDate={onResizeSlotOnDate}
         onRemoveSlot={onRemoveSlot}
+        onRemoveSlotOnDate={onRemoveSlotOnDate}
         onStartFocus={onStartFocus}
         onPreviewLeftPaneWidth={setPreviewLeftPaneWidth}
         onChangeLeftPaneWidth={onChangeLeftPaneWidth}

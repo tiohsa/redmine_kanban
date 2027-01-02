@@ -1,19 +1,24 @@
 import {
   DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT,
+  DEFAULT_DISPLAY_TIMELINE_DAYS,
   DEFAULT_LEFT_PANE_WIDTH_DOUBLE,
   DEFAULT_LEFT_PANE_WIDTH_SINGLE,
+  DEFAULT_MAX_TIMELINE_DAYS,
   DEFAULT_SLOT_DURATION_MINUTES,
   DEFAULT_TIMELINE_SNAP_MINUTES,
   MAX_LEFT_PANE_WIDTH,
   MAX_TARGET_STATUSES,
+  MAX_TIMELINE_DAYS,
   MINUTES_PER_DAY,
   MIN_LEFT_PANE_WIDTH,
   MIN_SLOT_DURATION_MINUTES,
   MIN_TARGET_STATUSES,
+  MIN_TIMELINE_DAYS,
   MIN_TIMELINE_PANE_WIDTH,
   MIN_TIMELINE_RANGE_MINUTES,
   TIMELINE_DEFAULT_DURATION_OPTIONS,
   TIMELINE_END_MINUTES,
+  TIMELINE_MAX_DAYS_OPTIONS,
   TIMELINE_SNAP_MINUTES,
   TIMELINE_SNAP_OPTIONS,
   TIMELINE_START_MINUTES,
@@ -26,10 +31,13 @@ import {
   TIMETABLE_SCHEMA_VERSION,
   type FixedBand,
   type HeavyInterruptTemplate,
+  type TimelineDayColumn,
+  type TimelineDayRole,
   type TimelineRange,
   type TimetableDailyLog,
   type TimetableDailyState,
   type TimetableDefaultSlotDurationMinutes,
+  type TimetableMaxDays,
   type TimetableSettings,
   type TimetableSlot,
   type TimetableSnapMinutes,
@@ -119,6 +127,193 @@ export function parseAutoShiftOnHeavyInterrupt(value: unknown): boolean | undefi
 
 export function resolveAutoShiftOnHeavyInterrupt(value: boolean | undefined): boolean {
   return parseAutoShiftOnHeavyInterrupt(value) ?? DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT;
+}
+
+export function parseMaxTimelineDays(value: unknown): TimetableMaxDays | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return undefined;
+  return (TIMELINE_MAX_DAYS_OPTIONS as readonly number[]).includes(value)
+    ? (value as TimetableMaxDays)
+    : undefined;
+}
+
+export function resolveMaxTimelineDays(value: number | undefined): TimetableMaxDays {
+  return parseMaxTimelineDays(value) ?? DEFAULT_MAX_TIMELINE_DAYS;
+}
+
+export function resolveDisplayTimelineDays(
+  displayDays: number | undefined,
+  maxTimelineDays: number | undefined,
+): TimetableMaxDays {
+  const maxDays = resolveMaxTimelineDays(maxTimelineDays);
+  const parsed = parseMaxTimelineDays(displayDays) ?? DEFAULT_DISPLAY_TIMELINE_DAYS;
+  return clamp(parsed, MIN_TIMELINE_DAYS, maxDays) as TimetableMaxDays;
+}
+
+export function shiftIsoDate(isoDate: string, offsetDays: number): string {
+  if (!ISO_DATE_PATTERN.test(isoDate) || !Number.isInteger(offsetDays)) return isoDate;
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const baseUtc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    baseUtc.getUTCFullYear() !== year
+    || baseUtc.getUTCMonth() !== month - 1
+    || baseUtc.getUTCDate() !== day
+  ) {
+    return isoDate;
+  }
+  const shifted = new Date(Date.UTC(year, month - 1, day + offsetDays));
+  const y = String(shifted.getUTCFullYear()).padStart(4, '0');
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function buildTimelineDayColumns(
+  today: string,
+  requestedDays: number,
+  maxTimelineDays?: number,
+): TimelineDayColumn[] {
+  const maxDays = resolveMaxTimelineDays(maxTimelineDays);
+  const normalizedRequested = Number.isFinite(requestedDays) ? Math.floor(requestedDays) : MIN_TIMELINE_DAYS;
+  const days = clamp(normalizedRequested, MIN_TIMELINE_DAYS, Math.min(maxDays, MAX_TIMELINE_DAYS));
+  const offsets = days === 1
+    ? [0]
+    : Array.from({ length: days }, (_, index) => index - 1);
+
+  return offsets.map((offsetDays) => {
+    const role: TimelineDayRole = offsetDays < 0
+      ? 'yesterday'
+      : offsetDays === 0
+        ? 'today'
+        : 'future';
+    return {
+      date: shiftIsoDate(today, offsetDays),
+      offsetDays,
+      role,
+    };
+  });
+}
+
+function normalizeSlotsByDateMap(
+  rawByDate: Record<string, Record<string, TimetableSlot>>,
+  primaryDate: string,
+): Record<string, Record<string, TimetableSlot>> {
+  const seenIssueIds = new Set<number>();
+  const normalized: Record<string, Record<string, TimetableSlot>> = {};
+
+  const assignBucket = (date: string, bucket: Record<string, TimetableSlot> | undefined) => {
+    if (!bucket || !ISO_DATE_PATTERN.test(date)) return;
+    for (const slot of Object.values(bucket)) {
+      if (seenIssueIds.has(slot.issueId)) continue;
+      seenIssueIds.add(slot.issueId);
+      if (!normalized[date]) {
+        normalized[date] = {};
+      }
+      normalized[date][String(slot.issueId)] = slot;
+    }
+  };
+
+  assignBucket(primaryDate, rawByDate[primaryDate]);
+
+  const otherDates = Object.keys(rawByDate)
+    .filter((date) => date !== primaryDate && ISO_DATE_PATTERN.test(date))
+    .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+
+  for (const date of otherDates) {
+    assignBucket(date, rawByDate[date]);
+  }
+
+  return normalized;
+}
+
+export function extractSlotsByDate(
+  state: TimetableDailyState,
+): Record<string, Record<string, TimetableSlot>> {
+  const merged: Record<string, Record<string, TimetableSlot>> = {};
+  if (state.slotsByDate) {
+    for (const [date, bucket] of Object.entries(state.slotsByDate)) {
+      if (ISO_DATE_PATTERN.test(date)) {
+        merged[date] = { ...bucket };
+      }
+    }
+  }
+  merged[state.date] = { ...state.slots };
+  return normalizeSlotsByDateMap(merged, state.date);
+}
+
+export function applySlotsByDate(
+  state: TimetableDailyState,
+  nextByDate: Record<string, Record<string, TimetableSlot>>,
+  now: number,
+): TimetableDailyState {
+  const normalized = normalizeSlotsByDateMap(nextByDate, state.date);
+  const todaySlots = normalized[state.date] ?? {};
+  const hasOtherDates = Object.keys(normalized).some((date) => date !== state.date);
+  const { slotsByDate: _ignoredSlotsByDate, ...rest } = state;
+
+  return {
+    ...rest,
+    updatedAt: now,
+    slots: todaySlots,
+    ...(hasOtherDates ? { slotsByDate: normalized } : {}),
+  };
+}
+
+export function getSlotsForDate(
+  state: TimetableDailyState,
+  date: string,
+): Record<string, TimetableSlot> {
+  if (date === state.date) return state.slots;
+  const byDate = extractSlotsByDate(state);
+  return byDate[date] ?? {};
+}
+
+export function getAllScheduledIssueIds(state: TimetableDailyState): Set<number> {
+  const ids = new Set<number>();
+  const byDate = extractSlotsByDate(state);
+  for (const bucket of Object.values(byDate)) {
+    for (const slot of Object.values(bucket)) {
+      ids.add(slot.issueId);
+    }
+  }
+  return ids;
+}
+
+export function getYesterdayOpenSlots(
+  state: TimetableDailyState,
+  today: string,
+  closedIssueIds?: ReadonlySet<number>,
+): TimetableSlot[] {
+  const yesterday = shiftIsoDate(today, -1);
+  if (yesterday === today) return [];
+  const bucket = getSlotsForDate(state, yesterday);
+  return Object.values(bucket).filter((slot) => !closedIssueIds?.has(slot.issueId));
+}
+
+export function rolloverYesterdayOpenSlotsToToday(
+  state: TimetableDailyState,
+  today: string,
+  closedIssueIds: ReadonlySet<number> | undefined,
+  now: number,
+): TimetableDailyState {
+  const yesterday = shiftIsoDate(today, -1);
+  if (yesterday === today) return state;
+  const openSlots = getYesterdayOpenSlots(state, today, closedIssueIds);
+  if (openSlots.length === 0) return state;
+
+  const nextByDate = extractSlotsByDate(state);
+  const nextYesterday: Record<string, TimetableSlot> = { ...(nextByDate[yesterday] ?? {}) };
+  const nextToday: Record<string, TimetableSlot> = { ...(nextByDate[today] ?? {}) };
+
+  for (const slot of openSlots) {
+    const key = String(slot.issueId);
+    delete nextYesterday[key];
+    nextToday[key] = { ...slot };
+  }
+
+  nextByDate[yesterday] = nextYesterday;
+  nextByDate[today] = nextToday;
+
+  return applySlotsByDate(state, nextByDate, now);
 }
 
 export const DEFAULT_TIMELINE_RANGE: TimelineRange = {
@@ -240,14 +435,58 @@ export function placeHeavyInterruptSlot(
     durationMinutes,
   };
 
+  const nextByDate = extractSlotsByDate(state);
+  for (const [date, bucket] of Object.entries(nextByDate)) {
+    if (date !== state.date && String(issueId) in bucket) {
+      const updatedBucket = { ...bucket };
+      delete updatedBucket[String(issueId)];
+      nextByDate[date] = updatedBucket;
+    }
+  }
+  nextByDate[state.date] = nextSlots;
+
   return {
-    state: {
-      ...state,
-      updatedAt: now,
-      slots: nextSlots,
-    },
+    state: applySlotsByDate(state, nextByDate, now),
     placed: true,
   };
+}
+
+export function placeOrMoveSlotOnDate(
+  state: TimetableDailyState,
+  date: string,
+  issueId: number,
+  startMinutes: number,
+  durationMinutes: number,
+  now: number,
+  snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
+  range: TimelineRange = DEFAULT_TIMELINE_RANGE,
+): TimetableDailyState {
+  const targetDate = ISO_DATE_PATTERN.test(date) ? date : state.date;
+  const maxStart = range.endMinutes - MIN_SLOT_DURATION_MINUTES;
+  const clampedStart = clamp(snapToSlotStep(startMinutes, snapMinutes), range.startMinutes, maxStart);
+  const rawDuration = Number.isFinite(durationMinutes) ? durationMinutes : DEFAULT_SLOT_DURATION_MINUTES;
+  const maxDuration = range.endMinutes - clampedStart;
+  const clampedDuration = clamp(Math.round(rawDuration), MIN_SLOT_DURATION_MINUTES, maxDuration);
+
+  const key = String(issueId);
+  const nextByDate = extractSlotsByDate(state);
+  for (const [bucketDate, bucket] of Object.entries(nextByDate)) {
+    if (bucketDate !== targetDate && key in bucket) {
+      const updatedBucket = { ...bucket };
+      delete updatedBucket[key];
+      nextByDate[bucketDate] = updatedBucket;
+    }
+  }
+  nextByDate[targetDate] = {
+    ...(nextByDate[targetDate] ?? {}),
+    [key]: {
+      issueId,
+      startMinutes: clampedStart,
+      durationMinutes: clampedDuration,
+    },
+  };
+
+  return applySlotsByDate(state, nextByDate, now);
 }
 
 export function placeOrMoveSlot(
@@ -259,24 +498,38 @@ export function placeOrMoveSlot(
   snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
   range: TimelineRange = DEFAULT_TIMELINE_RANGE,
 ): TimetableDailyState {
-  const maxStart = range.endMinutes - MIN_SLOT_DURATION_MINUTES;
-  const clampedStart = clamp(snapToSlotStep(startMinutes, snapMinutes), range.startMinutes, maxStart);
-  const rawDuration = Number.isFinite(durationMinutes) ? durationMinutes : DEFAULT_SLOT_DURATION_MINUTES;
-  const maxDuration = range.endMinutes - clampedStart;
-  const clampedDuration = clamp(Math.round(rawDuration), MIN_SLOT_DURATION_MINUTES, maxDuration);
+  return placeOrMoveSlotOnDate(state, state.date, issueId, startMinutes, durationMinutes, now, snapMinutes, range);
+}
 
-  return {
-    ...state,
-    updatedAt: now,
-    slots: {
-      ...state.slots,
-      [String(issueId)]: {
-        issueId,
-        startMinutes: clampedStart,
-        durationMinutes: clampedDuration,
-      },
+export function resizeSlotOnDate(
+  state: TimetableDailyState,
+  date: string,
+  issueId: number,
+  nextDurationMinutes: number,
+  now: number,
+  snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
+  range: TimelineRange = DEFAULT_TIMELINE_RANGE,
+): TimetableDailyState {
+  const targetDate = ISO_DATE_PATTERN.test(date) ? date : state.date;
+  const byDate = extractSlotsByDate(state);
+  const bucket = byDate[targetDate];
+  const key = String(issueId);
+  const existing = bucket?.[key];
+  if (!existing) return state;
+
+  const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, range.endMinutes - existing.startMinutes);
+  const clampedDuration = clamp(snapToSlotStep(nextDurationMinutes, snapMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
+  if (clampedDuration === existing.durationMinutes) return state;
+
+  byDate[targetDate] = {
+    ...bucket,
+    [key]: {
+      ...existing,
+      durationMinutes: clampedDuration,
     },
   };
+
+  return applySlotsByDate(state, byDate, now);
 }
 
 export function resizeSlot(
@@ -287,25 +540,26 @@ export function resizeSlot(
   snapMinutes: number = DEFAULT_TIMELINE_SNAP_MINUTES,
   range: TimelineRange = DEFAULT_TIMELINE_RANGE,
 ): TimetableDailyState {
+  return resizeSlotOnDate(state, state.date, issueId, nextDurationMinutes, now, snapMinutes, range);
+}
+
+export function removeSlotOnDate(
+  state: TimetableDailyState,
+  date: string,
+  issueId: number,
+  now: number,
+): TimetableDailyState {
+  const targetDate = ISO_DATE_PATTERN.test(date) ? date : state.date;
+  const byDate = extractSlotsByDate(state);
+  const bucket = byDate[targetDate];
   const key = String(issueId);
-  const existing = state.slots[key];
-  if (!existing) return state;
+  if (!bucket || !(key in bucket)) return state;
 
-  const maxDuration = Math.max(MIN_SLOT_DURATION_MINUTES, range.endMinutes - existing.startMinutes);
-  const clampedDuration = clamp(snapToSlotStep(nextDurationMinutes, snapMinutes), MIN_SLOT_DURATION_MINUTES, maxDuration);
-  if (clampedDuration === existing.durationMinutes) return state;
+  const nextBucket = { ...bucket };
+  delete nextBucket[key];
+  byDate[targetDate] = nextBucket;
 
-  return {
-    ...state,
-    updatedAt: now,
-    slots: {
-      ...state.slots,
-      [key]: {
-        ...existing,
-        durationMinutes: clampedDuration,
-      },
-    },
-  };
+  return applySlotsByDate(state, byDate, now);
 }
 
 export function removeSlot(
@@ -314,16 +568,20 @@ export function removeSlot(
   now: number,
 ): TimetableDailyState {
   const key = String(issueId);
-  if (!(key in state.slots)) return state;
+  const byDate = extractSlotsByDate(state);
+  let changed = false;
 
-  const nextSlots = { ...state.slots };
-  delete nextSlots[key];
+  for (const [bucketDate, bucket] of Object.entries(byDate)) {
+    if (key in bucket) {
+      const nextBucket = { ...bucket };
+      delete nextBucket[key];
+      byDate[bucketDate] = nextBucket;
+      changed = true;
+    }
+  }
 
-  return {
-    ...state,
-    updatedAt: now,
-    slots: nextSlots,
-  };
+  if (!changed) return state;
+  return applySlotsByDate(state, byDate, now);
 }
 
 export function removeDeletedIssues(
@@ -338,11 +596,19 @@ export function removeDeletedIssues(
   if (targetIds.size === 0) return state;
 
   let changed = false;
-  const nextSlots = { ...state.slots };
-  for (const id of targetIds) {
-    const key = String(id);
-    if (key in nextSlots) {
-      delete nextSlots[key];
+  const byDate = extractSlotsByDate(state);
+  for (const [bucketDate, bucket] of Object.entries(byDate)) {
+    let bucketChanged = false;
+    const nextBucket = { ...bucket };
+    for (const id of targetIds) {
+      const key = String(id);
+      if (key in nextBucket) {
+        delete nextBucket[key];
+        bucketChanged = true;
+      }
+    }
+    if (bucketChanged) {
+      byDate[bucketDate] = nextBucket;
       changed = true;
     }
   }
@@ -365,21 +631,21 @@ export function removeDeletedIssues(
   if (!changed) return state;
 
   const { extraIssueIds: _ignoredExtra, ...rest } = state;
-  return {
-    ...rest,
-    updatedAt: now,
-    slots: nextSlots,
-    timer: nextTimer,
-    ...(nextExtra && nextExtra.length > 0 ? { extraIssueIds: nextExtra } : {}),
-  };
+  return applySlotsByDate(
+    {
+      ...rest,
+      timer: nextTimer,
+      ...(nextExtra && nextExtra.length > 0 ? { extraIssueIds: nextExtra } : {}),
+    },
+    byDate,
+    now,
+  );
 }
 
 export function clearAllSlots(state: TimetableDailyState, now: number): TimetableDailyState {
-  return {
-    ...state,
-    updatedAt: now,
-    slots: {},
-  };
+  const byDate = extractSlotsByDate(state);
+  byDate[state.date] = {};
+  return applySlotsByDate(state, byDate, now);
 }
 
 export function clearUnclosedSlots(
@@ -387,18 +653,16 @@ export function clearUnclosedSlots(
   closedIssueIds: ReadonlySet<number>,
   now: number,
 ): TimetableDailyState {
+  const byDate = extractSlotsByDate(state);
   const nextSlots: Record<string, TimetableSlot> = {};
   for (const [key, slot] of Object.entries(state.slots)) {
     if (closedIssueIds.has(slot.issueId)) {
       nextSlots[key] = slot;
     }
   }
+  byDate[state.date] = nextSlots;
 
-  return {
-    ...state,
-    updatedAt: now,
-    slots: nextSlots,
-  };
+  return applySlotsByDate(state, byDate, now);
 }
 
 export function prependExtraIssueId(
@@ -676,6 +940,8 @@ export function parseTimetableSettings(
   const snapMinutes = parseSnapMinutes(parsed.snapMinutes);
   const defaultSlotDurationMinutes = parseDefaultSlotDurationMinutes(parsed.defaultSlotDurationMinutes);
   const autoShiftOnHeavyInterrupt = parseAutoShiftOnHeavyInterrupt(parsed.autoShiftOnHeavyInterrupt);
+  const maxTimelineDays = parseMaxTimelineDays(parsed.maxTimelineDays);
+  const displayTimelineDays = parseMaxTimelineDays(parsed.displayTimelineDays);
 
   return {
     version: TIMETABLE_SCHEMA_VERSION,
@@ -692,6 +958,8 @@ export function parseTimetableSettings(
     ...(timelineRange
       ? { timelineStartMinutes: timelineRange.startMinutes, timelineEndMinutes: timelineRange.endMinutes }
       : {}),
+    ...(maxTimelineDays !== undefined ? { maxTimelineDays } : {}),
+    ...(displayTimelineDays !== undefined ? { displayTimelineDays } : {}),
     ...(heavyInterruptTemplates ? { heavyInterruptTemplates } : {}),
     ...(fixedBands !== undefined ? { fixedBands } : {}),
   };
@@ -793,12 +1061,24 @@ export function parseTimetableDailyState(
     ? parsed.date
     : fallbackDate;
   const extraIssueIds = parseExtraIssueIds(parsed.extraIssueIds);
+  const parsedSlots = parseSlots(parsed.slots);
+  const rawSlotsByDate: Record<string, Record<string, TimetableSlot>> = {};
+  if (isRecord(parsed.slotsByDate)) {
+    for (const [bucketDate, bucketValue] of Object.entries(parsed.slotsByDate)) {
+      if (!ISO_DATE_PATTERN.test(bucketDate)) continue;
+      rawSlotsByDate[bucketDate] = parseSlots(bucketValue);
+    }
+  }
+  rawSlotsByDate[date] = parsedSlots;
+  const normalizedByDate = normalizeSlotsByDateMap(rawSlotsByDate, date);
+  const hasOtherDates = Object.keys(normalizedByDate).some((bucketDate) => bucketDate !== date);
 
   return {
     version: TIMETABLE_SCHEMA_VERSION,
     date,
     updatedAt: isNonNegativeFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
-    slots: parseSlots(parsed.slots),
+    slots: normalizedByDate[date] ?? {},
+    ...(hasOtherDates ? { slotsByDate: normalizedByDate } : {}),
     dailyLogs: parseDailyLogs(parsed.dailyLogs),
     timer: parseTimer(parsed.timer),
     ...(extraIssueIds ? { extraIssueIds } : {}),

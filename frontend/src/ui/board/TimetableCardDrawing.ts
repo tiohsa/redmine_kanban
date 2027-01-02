@@ -47,6 +47,8 @@ export type TimetableSlotCardOptions = {
   overlapLabel?: string;
   activeTimerMode?: TimetableCardTimerMode | null;
   showPlayButton?: boolean;
+  muted?: boolean;
+  allowResize?: boolean;
 };
 
 export type TimetableSlotCardHitRects = {
@@ -420,6 +422,8 @@ export function drawTimetableSlotCard(
   const palette = resolveTimetableVisualPalette(theme, colorTheme);
   const timerMode = options.activeTimerMode ?? null;
   const isOverlapping = Boolean(options.isOverlapping);
+  const isMuted = Boolean(options.muted);
+  const allowResize = options.allowResize !== false;
   const { color: borderColor, lineWidth: borderWidth } = resolveSlotBorderColor(
     theme,
     palette,
@@ -428,12 +432,17 @@ export function drawTimetableSlotCard(
   );
 
   ctx.save();
+  if (isMuted) {
+    ctx.globalAlpha = 0.6;
+  }
   roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, SLOT_BORDER_RADIUS);
   ctx.fillStyle = palette.slotBg;
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 1;
-  ctx.shadowBlur = 3;
-  ctx.shadowColor = palette.slotShadowColor;
+  if (!isMuted) {
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 1;
+    ctx.shadowBlur = 3;
+    ctx.shadowColor = palette.slotShadowColor;
+  }
   ctx.fill();
   ctx.shadowColor = 'transparent';
   ctx.shadowBlur = 0;
@@ -628,10 +637,14 @@ export function drawTimetableSlotCard(
     }
   }
 
-  const resizeHandle = drawSlotResizeHandle(ctx, rect, theme);
+  const resizeHandle = allowResize ? drawSlotResizeHandle(ctx, rect, theme) : null;
   ctx.restore();
 
   ctx.save();
+  if (isMuted) {
+    ctx.globalAlpha = 0.65;
+    ctx.setLineDash([4, 3]);
+  }
   ctx.strokeStyle = borderColor;
   ctx.lineWidth = borderWidth;
   const inset = borderWidth / 2;

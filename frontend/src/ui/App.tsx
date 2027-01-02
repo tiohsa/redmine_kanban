@@ -196,6 +196,19 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     () => resolveTimelineRange({ timelineStartMinutes, timelineEndMinutes }),
     [timelineStartMinutes, timelineEndMinutes],
   );
+  const timetableClosedIssueIds = useMemo(() => {
+    const columnClosedById = new Map<number, boolean>();
+    for (const column of data?.columns ?? []) {
+      columnClosedById.set(column.id, column.is_closed);
+    }
+    const set = new Set<number>();
+    for (const entity of data?.entities ?? []) {
+      if (entity.is_closed || entity.status_is_closed || columnClosedById.get(entity.status_id)) {
+        set.add(entity.id);
+      }
+    }
+    return set;
+  }, [data?.columns, data?.entities]);
   const timetableDaily = useTimetableDailyState({
     dataUrl,
     userId: currentUserId,
@@ -203,6 +216,7 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     snapMinutes: timetableSettings.settings.snapMinutes,
     defaultSlotDurationMinutes: timetableSettings.settings.defaultSlotDurationMinutes,
     timelineRange: timetableTimelineRange,
+    closedIssueIds: timetableClosedIssueIds,
   });
   const actions = useKanbanActions({
     baseUrl,
@@ -271,19 +285,6 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     const entity = (data?.entities ?? []).find((item) => item.id === issueId);
     return entity ? `#${entity.id} ${entity.subject}` : `#${issueId}`;
   }, [data?.entities]);
-  const timetableClosedIssueIds = useMemo(() => {
-    const columnClosedById = new Map<number, boolean>();
-    for (const column of data?.columns ?? []) {
-      columnClosedById.set(column.id, column.is_closed);
-    }
-    const closed = new Set<number>();
-    for (const entity of data?.entities ?? []) {
-      if (entity.is_closed || entity.status_is_closed || columnClosedById.get(entity.status_id)) {
-        closed.add(entity.id);
-      }
-    }
-    return closed;
-  }, [data?.columns, data?.entities]);
   useTimetableSlotNotifications({
     dailyState: timetableDaily.state,
     today: dateAnchor,
@@ -447,10 +448,15 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
           onStartRolloverRecording={() => timetableTimer.startRolloverRecording(rolloverSnapshot.now)}
           onBack={() => setViewMode('board')}
           onOpenSettings={() => setTimetableSettingsOpen(true)}
+          onChangeDisplayTimelineDays={timetableSettings.updateDisplayTimelineDays}
           onPlaceOrMoveSlot={timetableDaily.placeOrMove}
+          onPlaceOrMoveSlotOnDate={timetableDaily.placeOrMoveOnDate}
           onResizeSlot={timetableDaily.resize}
+          onResizeSlotOnDate={timetableDaily.resizeOnDate}
           onRemoveSlot={timetableDaily.remove}
+          onRemoveSlotOnDate={timetableDaily.removeOnDate}
           onClearUnclosed={timetableDaily.clearUnclosed}
+          onRolloverYesterdayToToday={timetableDaily.rolloverYesterdayToToday}
           onChangeLeftPaneWidth={timetableSettings.updateLeftPaneWidth}
           busyIssueIds={actions.busyIssueIds}
           onView={dialogs.openView}

@@ -1,6 +1,7 @@
 import { createEmptyTimetableDailyState } from './defaults';
+import { applySlotsByDate, extractSlotsByDate, shiftIsoDate } from './domain';
 import { getUnrecordedIssueIds, stopActiveTimer } from './timer';
-import type { TimetableDailyState } from './types';
+import type { TimetableDailyState, TimetableSlot } from './types';
 
 export type RolloverSummaryItem = {
   issueId: number;
@@ -25,8 +26,77 @@ export function pauseRolloverTimer(
   return stopActiveTimer(state, now);
 }
 
-export function resetStateForToday(today: string, now: number): TimetableDailyState {
-  return createEmptyTimetableDailyState(today, now);
+export function resetStateForToday(
+  today: string,
+  now: number,
+  previousState?: TimetableDailyState,
+  closedIssueIds?: ReadonlySet<number>,
+): TimetableDailyState {
+  const empty = createEmptyTimetableDailyState(today, now);
+  if (!previousState) return empty;
+
+  const yesterday = shiftIsoDate(today, -1);
+  const previousByDate = extractSlotsByDate(previousState);
+  const retained: Record<string, Record<string, TimetableSlot>> = {};
+
+  for (const [date, bucket] of Object.entries(previousByDate)) {
+    if (date < yesterday) {
+      continue;
+    }
+    if (date === yesterday) {
+      const openSlots: Record<string, TimetableSlot> = {};
+      for (const [key, slot] of Object.entries(bucket)) {
+        if (!closedIssueIds?.has(slot.issueId)) {
+          openSlots[key] = slot;
+        }
+      }
+      if (Object.keys(openSlots).length > 0) {
+        retained[date] = openSlots;
+      }
+      continue;
+    }
+    if (Object.keys(bucket).length > 0) {
+      retained[date] = { ...bucket };
+    }
+  }
+
+  return applySlotsByDate(empty, retained, now);
+}
+
+export function pruneClosedYesterdaySlots(
+  state: TimetableDailyState,
+  today: string,
+  closedIssueIds: ReadonlySet<number> | undefined,
+  now: number,
+): TimetableDailyState {
+  if (!closedIssueIds || closedIssueIds.size === 0 || state.date !== today) {
+    return state;
+  }
+  const yesterday = shiftIsoDate(today, -1);
+  const byDate = extractSlotsByDate(state);
+  const yesterdayBucket = byDate[yesterday];
+  if (!yesterdayBucket) {
+    return state;
+  }
+  let changed = false;
+  const openSlots: Record<string, TimetableSlot> = {};
+  for (const [key, slot] of Object.entries(yesterdayBucket)) {
+    if (closedIssueIds.has(slot.issueId)) {
+      changed = true;
+    } else {
+      openSlots[key] = slot;
+    }
+  }
+  if (!changed) {
+    return state;
+  }
+  const nextByDate: Record<string, Record<string, TimetableSlot>> = { ...byDate };
+  if (Object.keys(openSlots).length > 0) {
+    nextByDate[yesterday] = openSlots;
+  } else {
+    delete nextByDate[yesterday];
+  }
+  return applySlotsByDate(state, nextByDate, now);
 }
 
 export function buildRolloverSummary(

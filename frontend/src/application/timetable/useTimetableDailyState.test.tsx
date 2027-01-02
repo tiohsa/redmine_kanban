@@ -261,4 +261,133 @@ describe('useTimetableDailyState', () => {
     expect(result.current.state.updatedAt).toBe(updatedAtBefore);
     expect(Object.keys(result.current.state.slots)).toEqual(['10']);
   });
+
+  it('retains yesterday open slots and future slots in slotsByDate on clean rollover while resetting today logs', () => {
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: '2026-12-30',
+      updatedAt: 100,
+      slots: {
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+        '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 },
+      },
+      slotsByDate: {
+        '2026-12-29': { '9': { issueId: 9, startMinutes: 540, durationMinutes: 30 } },
+        '2026-12-30': {
+          '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+          '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 },
+        },
+        '2027-01-01': { '12': { issueId: 12, startMinutes: 720, durationMinutes: 45 } },
+      },
+      dailyLogs: { '10': { unrecordedSeconds: 0, recordedSeconds: 600, extensionCount: 0 } },
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+
+    const closedIds = new Set([11]);
+    const { result } = renderHook(() => useTimetableDailyState({
+      dataUrl: DATA_URL,
+      userId: 7,
+      today: TODAY,
+      closedIssueIds: closedIds,
+    }));
+
+    expect(result.current.state.date).toBe(TODAY);
+    expect(result.current.state.slots).toEqual({});
+    expect(result.current.state.dailyLogs).toEqual({});
+    expect(result.current.state.slotsByDate).toEqual({
+      '2026-12-30': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      '2027-01-01': { '12': { issueId: 12, startMinutes: 720, durationMinutes: 45 } },
+    });
+  });
+
+  it('prunes closed yesterday slots after async board data arrives without dropping open slots', () => {
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: '2026-12-30',
+      updatedAt: 100,
+      slots: {
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+        '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 },
+      },
+      dailyLogs: {},
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const writesDuringRender: number[] = [];
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <React.StrictMode>{children}</React.StrictMode>
+    );
+
+    const { result, rerender } = renderHook(
+      ({ closedIssueIds }) => {
+        const before = setItemSpy.mock.calls.length;
+        const hook = useTimetableDailyState({
+          dataUrl: DATA_URL,
+          userId: 7,
+          today: TODAY,
+          closedIssueIds,
+        });
+        writesDuringRender.push(setItemSpy.mock.calls.length - before);
+        return hook;
+      },
+      { initialProps: { closedIssueIds: new Set<number>() }, wrapper },
+    );
+
+    // Before board data arrives, both yesterday slots are retained on clean rollover.
+    expect(result.current.state.date).toBe(TODAY);
+    expect(Object.keys(result.current.state.slotsByDate?.['2026-12-30'] ?? {})).toEqual(['10', '11']);
+
+    setItemSpy.mockClear();
+    writesDuringRender.length = 0;
+
+    // Once board data arrives marking #11 closed, only #11 is pruned and persisted.
+    rerender({ closedIssueIds: new Set([11]) });
+
+    expect(writesDuringRender.every((count) => count === 0)).toBe(true);
+    expect(result.current.state.slotsByDate).toEqual({
+      '2026-12-30': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+    });
+    expect(JSON.parse(localStorage.getItem(DAILY_KEY) || '{}').slotsByDate).toEqual({
+      '2026-12-30': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+    });
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+    // Re-rendering with the same closed set does not write again.
+    setItemSpy.mockClear();
+    rerender({ closedIssueIds: new Set([11]) });
+    expect(setItemSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not reset or modify pending rollover state when closedIssueIds arrives', () => {
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: '2026-12-30',
+      updatedAt: 100,
+      slots: {
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+        '11': { issueId: 11, startMinutes: 660, durationMinutes: 30 },
+      },
+      dailyLogs: { '11': { unrecordedSeconds: 300, recordedSeconds: 0, extensionCount: 0 } },
+      timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+    }));
+
+    const { result, rerender } = renderHook(
+      ({ closedIssueIds }) => useTimetableDailyState({
+        dataUrl: DATA_URL,
+        userId: 7,
+        today: TODAY,
+        closedIssueIds,
+      }),
+      { initialProps: { closedIssueIds: new Set<number>() } },
+    );
+
+    expect(result.current.state.date).toBe('2026-12-30');
+    rerender({ closedIssueIds: new Set([11]) });
+
+    expect(result.current.state.date).toBe('2026-12-30');
+    expect(Object.keys(result.current.state.slots)).toEqual(['10', '11']);
+    expect(result.current.state.dailyLogs).toEqual({
+      '11': { unrecordedSeconds: 300, recordedSeconds: 0, extensionCount: 0 },
+    });
+  });
 });

@@ -3,6 +3,14 @@ export const TIMETABLE_SCHEMA_VERSION = 1 as const;
 export type TimetableTimerMode = 'idle' | 'focus' | 'light_interruption' | 'heavy_interruption';
 export type TimetableSnapMinutes = 1 | 5 | 10 | 15;
 export type TimetableDefaultSlotDurationMinutes = 15 | 20 | 30 | 45 | 60;
+export type TimetableMaxDays = 1 | 2 | 3 | 4 | 5;
+export type TimelineDayRole = 'yesterday' | 'today' | 'future';
+
+export type TimelineDayColumn = {
+  date: string;
+  offsetDays: number;
+  role: TimelineDayRole;
+};
 
 export type TimetableSlot = {
   issueId: number;
@@ -49,6 +57,8 @@ export type TimetableSettings = {
   autoShiftOnHeavyInterrupt?: boolean;
   timelineStartMinutes?: number;
   timelineEndMinutes?: number;
+  maxTimelineDays?: TimetableMaxDays;
+  displayTimelineDays?: TimetableMaxDays;
   heavyInterruptTemplates?: HeavyInterruptTemplate[];
   fixedBands?: FixedBand[];
 };
@@ -58,6 +68,7 @@ export type TimetableDailyState = {
   date: string;
   updatedAt: number;
   slots: Record<string, TimetableSlot>;
+  slotsByDate?: Record<string, Record<string, TimetableSlot>>;
   dailyLogs: Record<string, TimetableDailyLog>;
   timer: TimetableTimerState;
   extraIssueIds?: number[];

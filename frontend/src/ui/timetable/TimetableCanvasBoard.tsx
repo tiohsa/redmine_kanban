@@ -12,6 +12,8 @@ import {
   DEFAULT_TIMELINE_RANGE,
   filterBandsWithinRange,
   filterSlotsWithinRange,
+  getAllScheduledIssueIds,
+  getSlotsForDate,
   resolveDefaultSlotDurationMinutes,
   resolveSnapMinutes,
 } from '../../model/timetable/domain';
@@ -21,7 +23,7 @@ import {
   formatDropTimeBadge,
   formatSlotTimeRange,
 } from '../../model/timetable/layout';
-import type { FixedBand, TimelineRange, TimetableDailyState } from '../../model/timetable/types';
+import type { FixedBand, TimelineDayColumn, TimelineRange, TimetableDailyState, TimetableSlot } from '../../model/timetable/types';
 import type { CardDisplayMode, KanbanColorTheme } from '../useKanbanPreferences';
 import { roundedRect } from '../board/canvasGeometry';
 import {
@@ -53,6 +55,7 @@ import {
   PIXELS_PER_MINUTE,
   timelineMinutesSpan,
   type TimetableCanvasGeometry,
+  type TimetableDayColumnInput,
   type TimetableHitSnapshot,
   type TimetableLeftColumnInput,
 } from './timetableCanvasLayout';
@@ -93,16 +96,16 @@ const INDICATOR_EDGE_MARGIN = 4;
 
 function drawDropTimeIndicator(
   ctx: CanvasRenderingContext2D,
-  params: { badgeLabel: string; railLeftX: number; y: number; canvasHeight: number; color: string },
+  params: { badgeLabel: string; anchorRightX: number; y: number; canvasHeight: number; color: string },
 ): void {
-  const { badgeLabel, railLeftX, y, canvasHeight, color } = params;
+  const { badgeLabel, anchorRightX, y, canvasHeight, color } = params;
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.font = `600 14px ${FONT_FAMILY}`;
   const badgeHeight = 30;
   const iconSize = 16;
   const badgeWidth = ctx.measureText(badgeLabel).width + iconSize + 36;
-  const badgeX = Math.max(INDICATOR_EDGE_MARGIN, railLeftX - 4 - badgeWidth);
+  const badgeX = Math.max(INDICATOR_EDGE_MARGIN, anchorRightX - 4 - badgeWidth);
   const maxBadgeTop = Math.max(INDICATOR_EDGE_MARGIN, canvasHeight - INDICATOR_EDGE_MARGIN - badgeHeight);
   const badgeTop = Math.max(INDICATOR_EDGE_MARGIN, Math.min(maxBadgeTop, y - badgeHeight / 2));
   const badgeCenterY = badgeTop + badgeHeight / 2;
@@ -126,6 +129,20 @@ function drawDropTimeIndicator(
   ctx.restore();
 }
 
+function formatDayColumnLabel(column: TimelineDayColumn, labels: Record<string, string>): string {
+  const parts = column.date.split('-');
+  const mmdd = parts.length === 3 ? `${parts[1]}/${parts[2]}` : column.date;
+  if (column.role === 'yesterday') {
+    return `${labels.timetable_day_yesterday ?? 'Yesterday'} ${mmdd}`;
+  }
+  if (column.role === 'today') {
+    return `${labels.timetable_day_today ?? 'Today'} ${mmdd}`;
+  }
+  const futureLabel = (labels.timetable_day_future_offset ?? '+%{days}d')
+    .replace('%{days}', String(column.offsetDays));
+  return `${futureLabel} ${mmdd}`;
+}
+
 type Props = {
   data: BoardData;
   leftIssues: BoardIssueEntity[];
@@ -139,6 +156,7 @@ type Props = {
   leftPaneHeader?: React.ReactNode;
   leftPaneHeaderAriaLabel?: string;
   dailyState: TimetableDailyState;
+  dayColumns?: TimelineDayColumn[];
   fixedBands: FixedBand[];
   closedIssueIds: ReadonlySet<number>;
   expandedIssueIds: ReadonlySet<number>;
@@ -152,8 +170,11 @@ type Props = {
   timelineRange?: TimelineRange;
   onToggleSubtasks: (issueId: number) => void;
   onPlaceOrMoveSlot: (issueId: number, startMinutes: number, durationMinutes?: number) => void;
+  onPlaceOrMoveSlotOnDate?: (date: string, issueId: number, startMinutes: number, durationMinutes?: number) => void;
   onResizeSlot: (issueId: number, nextDurationMinutes: number) => void;
+  onResizeSlotOnDate?: (date: string, issueId: number, nextDurationMinutes: number) => void;
   onRemoveSlot: (issueId: number) => void;
+  onRemoveSlotOnDate?: (date: string, issueId: number) => void;
   onStartFocus?: (issueId: number) => void;
   onPreviewLeftPaneWidth?: (width: number | null) => void;
   onChangeLeftPaneWidth?: (width: number) => void;
@@ -250,6 +271,7 @@ export function TimetableCanvasBoard({
   leftPaneHeader,
   leftPaneHeaderAriaLabel,
   dailyState,
+  dayColumns,
   fixedBands,
   closedIssueIds,
   expandedIssueIds,
@@ -263,8 +285,11 @@ export function TimetableCanvasBoard({
   timelineRange = DEFAULT_TIMELINE_RANGE,
   onToggleSubtasks,
   onPlaceOrMoveSlot,
+  onPlaceOrMoveSlotOnDate,
   onResizeSlot,
+  onResizeSlotOnDate,
   onRemoveSlot,
+  onRemoveSlotOnDate,
   onStartFocus,
   onPreviewLeftPaneWidth,
   onChangeLeftPaneWidth,
@@ -386,18 +411,83 @@ export function TimetableCanvasBoard({
     return set;
   }, [dailyState.dailyLogs]);
 
+  const dayColumnInputs = useMemo<TimetableDayColumnInput[] | undefined>(() => {
+    if (!dayColumns || dayColumns.length === 0) return undefined;
+    return dayColumns.map((col) => ({
+      date: col.date,
+      offsetDays: col.offsetDays,
+      role: col.role,
+      label: formatDayColumnLabel(col, labels),
+    }));
+  }, [dayColumns, labels]);
+
+  const showDayHeaders = Boolean(dayColumnInputs && dayColumnInputs.length >= 2);
+
   const visibleSlots = useMemo(
     () => filterSlotsWithinRange(dailyState.slots, timelineRange),
     [dailyState.slots, timelineRange],
   );
+  const visibleSlotsByDate = useMemo<Record<string, Record<string, TimetableSlot>>>(() => {
+    if (!dayColumns || dayColumns.length === 0) {
+      return { [dailyState.date]: visibleSlots };
+    }
+    const result: Record<string, Record<string, TimetableSlot>> = {};
+    for (const col of dayColumns) {
+      const ranged = filterSlotsWithinRange(getSlotsForDate(dailyState, col.date), timelineRange);
+      if (col.role === 'yesterday') {
+        const openOnly: Record<string, TimetableSlot> = {};
+        for (const [key, slot] of Object.entries(ranged)) {
+          if (!closedIssueIds.has(slot.issueId)) {
+            openOnly[key] = slot;
+          }
+        }
+        result[col.date] = openOnly;
+      } else {
+        result[col.date] = ranged;
+      }
+    }
+    return result;
+  }, [closedIssueIds, dailyState, dayColumns, timelineRange, visibleSlots]);
+  const allScheduledIssueIds = useMemo(() => getAllScheduledIssueIds(dailyState), [dailyState]);
+  const allSlotsByIssueId = useMemo<Record<string, TimetableSlot>>(() => {
+    const map: Record<string, TimetableSlot> = { ...dailyState.slots };
+    if (dailyState.slotsByDate) {
+      for (const bucket of Object.values(dailyState.slotsByDate)) {
+        for (const [key, slot] of Object.entries(bucket)) {
+          if (!(key in map)) map[key] = slot;
+        }
+      }
+    }
+    return map;
+  }, [dailyState]);
   const visibleBands = useMemo(
     () => filterBandsWithinRange(fixedBands, timelineRange),
     [fixedBands, timelineRange],
   );
-  const slotLayoutItems = useMemo(
-    () => computeTimelineSlotLayout(visibleSlots),
-    [visibleSlots],
-  );
+  const mirrorSlotItems = useMemo(() => {
+    if (!showDayHeaders || !dayColumnInputs) {
+      return computeTimelineSlotLayout(visibleSlots).map((item) => ({
+        ...item,
+        date: dayColumnInputs?.[0]?.date ?? dailyState.date,
+        role: dayColumnInputs?.[0]?.role ?? ('today' as const),
+        dayIndex: 0,
+        dayCount: 1,
+      }));
+    }
+    const items: Array<ReturnType<typeof computeTimelineSlotLayout>[number] & {
+      date: string;
+      role: TimelineDayColumn['role'];
+      dayIndex: number;
+      dayCount: number;
+    }> = [];
+    dayColumnInputs.forEach((col, dayIndex) => {
+      const colSlots = visibleSlotsByDate[col.date] ?? {};
+      for (const item of computeTimelineSlotLayout(colSlots)) {
+        items.push({ ...item, date: col.date, role: col.role, dayIndex, dayCount: dayColumnInputs.length });
+      }
+    });
+    return items;
+  }, [dailyState.date, dayColumnInputs, showDayHeaders, visibleSlots, visibleSlotsByDate]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -427,6 +517,22 @@ export function TimetableCanvasBoard({
       }
       : visibleSlots;
 
+    const effectiveSlotsByDate: Record<string, Record<string, TimetableSlot>> = { ...visibleSlotsByDate };
+    if (pointerState.phase === 'resizing') {
+      const targetDate = pointerState.date ?? dailyState.date;
+      const bucket = effectiveSlotsByDate[targetDate];
+      const slotKey = String(pointerState.issueId);
+      if (bucket && bucket[slotKey]) {
+        effectiveSlotsByDate[targetDate] = {
+          ...bucket,
+          [slotKey]: {
+            ...bucket[slotKey],
+            durationMinutes: pointerState.previewDurationMinutes,
+          },
+        };
+      }
+    }
+
     const measureSubjectLines = createSubjectLineMeasurer(ctx);
 
     const effectiveLeftPaneWidth = pointerState.phase === 'resizing_pane'
@@ -441,6 +547,8 @@ export function TimetableCanvasBoard({
       leftPaneWidth: effectiveLeftPaneWidth,
       leftTopInset,
       slots: effectiveSlots,
+      dayColumns: dayColumnInputs,
+      slotsByDate: effectiveSlotsByDate,
       expandedIssueIds,
       unrecordedIssueIds: unrecordedIssueSet,
       metrics,
@@ -538,7 +646,7 @@ export function TimetableCanvasBoard({
               fontSize,
               cardDisplayMode,
               {
-                placed: Boolean(visibleSlots[String(item.issue.id)]),
+                placed: allScheduledIssueIds.has(item.issue.id),
                 activeTimerMode: activeTimerModeFor(dailyState, item.issue.id),
                 unrecordedLabel: unrecordedSeconds > 0 ? formatUnrecordedLabel(unrecordedSeconds, labels) : null,
                 showPlayButton: false,
@@ -583,7 +691,7 @@ export function TimetableCanvasBoard({
           fontSize,
           cardDisplayMode,
           {
-            placed: Boolean(visibleSlots[String(item.issue.id)]),
+            placed: allScheduledIssueIds.has(item.issue.id),
             activeTimerMode: activeTimerModeFor(dailyState, item.issue.id),
             unrecordedLabel: unrecordedSeconds > 0 ? formatUnrecordedLabel(unrecordedSeconds, labels) : null,
             showPlayButton: false,
@@ -628,20 +736,79 @@ export function TimetableCanvasBoard({
     ctx.lineTo(geometry.leftPaneRect.width - 0.5, currentSize.height);
     ctx.stroke();
 
+    const rightTopInset = geometry.rightTopInset;
+    if (showDayHeaders && rightTopInset > 0) {
+      ctx.save();
+      ctx.fillStyle = theme.surface;
+      ctx.fillRect(geometry.rightPaneRect.x, 0, geometry.rightPaneRect.width, rightTopInset);
+      ctx.strokeStyle = theme.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(geometry.rightPaneRect.x, rightTopInset - 0.5);
+      ctx.lineTo(geometry.rightPaneRect.x + geometry.rightPaneRect.width, rightTopInset - 0.5);
+      ctx.stroke();
+
+      geometry.dayColumns.forEach((col, index) => {
+        if (!col.headerRect) return;
+        if (index > 0) {
+          const lineX = Math.round(col.headerRect.x) + 0.5;
+          ctx.strokeStyle = theme.border;
+          ctx.beginPath();
+          ctx.moveTo(lineX, 0);
+          ctx.lineTo(lineX, rightTopInset);
+          ctx.stroke();
+        }
+        ctx.font = col.role === 'today' ? `700 12px ${FONT_FAMILY}` : `600 12px ${FONT_FAMILY}`;
+        ctx.fillStyle = col.role === 'today' ? theme.primary : theme.textSecondary;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          col.label,
+          col.headerRect.x + col.headerRect.width / 2,
+          col.headerRect.y + col.headerRect.height / 2 + 0.5,
+          Math.max(0, col.headerRect.width - 8),
+        );
+      });
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.beginPath();
-    ctx.rect(geometry.rightPaneRect.x, geometry.rightPaneRect.y, geometry.rightPaneRect.width, geometry.rightPaneRect.height);
+    ctx.rect(
+      geometry.rightPaneRect.x,
+      rightTopInset,
+      geometry.rightPaneRect.width,
+      Math.max(0, geometry.rightPaneRect.height - rightTopInset),
+    );
     ctx.clip();
     ctx.fillStyle = palette.timelineBg;
-    ctx.fillRect(geometry.rightPaneRect.x, geometry.rightPaneRect.y, geometry.rightPaneRect.width, geometry.rightPaneRect.height);
+    ctx.fillRect(
+      geometry.rightPaneRect.x,
+      rightTopInset,
+      geometry.rightPaneRect.width,
+      Math.max(0, geometry.rightPaneRect.height - rightTopInset),
+    );
     ctx.translate(0, -scrollRef.current.right);
 
     const railX = geometry.rightPaneRect.x;
     const dropX = geometry.dropzoneRect.x;
     const dropW = geometry.dropzoneRect.width;
 
+    if (showDayHeaders) {
+      geometry.dayColumns.forEach((col, index) => {
+        if (index === 0) return;
+        const lineX = Math.round(col.dropzoneRect.x) + 0.5;
+        ctx.strokeStyle = palette.hourLine;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(lineX, rightTopInset);
+        ctx.lineTo(lineX, geometry.rightContentHeight);
+        ctx.stroke();
+      });
+    }
+
     for (const minutes of buildHalfHourTicks(timelineRange)) {
-      const y = Math.round(minutesToTimelineY(minutes, timelineRange)) + 0.5;
+      const y = Math.round(minutesToTimelineY(minutes, timelineRange, rightTopInset)) + 0.5;
       ctx.save();
       ctx.strokeStyle = palette.halfHourLine;
       ctx.lineWidth = 1;
@@ -654,7 +821,7 @@ export function TimetableCanvasBoard({
     }
 
     for (const minutes of buildHourTicks(timelineRange)) {
-      const y = minutesToTimelineY(minutes, timelineRange);
+      const y = minutesToTimelineY(minutes, timelineRange, rightTopInset);
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.fillStyle = theme.textSecondary;
       ctx.textAlign = 'right';
@@ -670,7 +837,7 @@ export function TimetableCanvasBoard({
     }
 
     for (const band of visibleBands) {
-      const y = minutesToTimelineY(band.startMinutes, timelineRange);
+      const y = minutesToTimelineY(band.startMinutes, timelineRange, rightTopInset);
       const height = Math.max(0, (band.endMinutes - band.startMinutes) * PIXELS_PER_MINUTE);
       ctx.save();
       ctx.shadowColor = 'transparent';
@@ -708,6 +875,8 @@ export function TimetableCanvasBoard({
     const buildSlotCardData = (
       slot: { issueId: number; startMinutes: number; durationMinutes: number },
       isOverlapping: boolean,
+      isProtected: boolean = false,
+      isToday: boolean = true,
     ) => {
       const entity = entityById.get(slot.issueId);
       const slotIssue = cardIssueById.get(slot.issueId);
@@ -728,8 +897,10 @@ export function TimetableCanvasBoard({
         timeRangeLabel: formatSlotTimeRange(slot, labels.timetable_record_minutes_chip),
         isOverlapping,
         overlapLabel: labels.timetable_exec_overlap_badge ?? 'Overlap',
-        activeTimerMode: activeTimerModeFor(dailyState, slot.issueId),
-        showPlayButton: Boolean(onStartFocus),
+        activeTimerMode: isToday && !isProtected ? activeTimerModeFor(dailyState, slot.issueId) : null,
+        showPlayButton: isToday && !isProtected && Boolean(onStartFocus),
+        muted: isProtected,
+        allowResize: !isProtected,
       };
     };
 
@@ -737,18 +908,23 @@ export function TimetableCanvasBoard({
       ? pointerState.issueId
       : null;
 
+    const yesterdayDate = geometry.dayColumns.find((col) => col.role === 'yesterday')?.date ?? null;
+    const todayDate = geometry.dayColumns.find((col) => col.role === 'today')?.date ?? null;
     const slotHits: TimetableHitSnapshot['slots'] = [];
     for (const item of geometry.slots) {
       if (draggingSlotId === item.slot.issueId) continue;
+      const isProtected = yesterdayDate !== null && item.date === yesterdayDate;
+      const isToday = todayDate === null || !item.date || item.date === todayDate;
       const hits = drawTimetableSlotCard(
         ctx,
         item.rect,
-        buildSlotCardData(item.slot, item.isOverlapping),
+        buildSlotCardData(item.slot, item.isOverlapping, isProtected, isToday),
         theme,
         fontSize,
         colorTheme,
       );
       slotHits.push({
+        ...(item.date ? { date: item.date } : {}),
         issueId: item.slot.issueId,
         startMinutes: item.slot.startMinutes,
         durationMinutes: item.slot.durationMinutes,
@@ -765,21 +941,28 @@ export function TimetableCanvasBoard({
     }
 
     if (currentTimeMinutes >= timelineRange.startMinutes && currentTimeMinutes <= timelineRange.endMinutes) {
-      drawCurrentTimeLine(ctx, {
-        x: dropX,
-        width: dropW,
-        y: minutesToTimelineY(currentTimeMinutes, timelineRange),
-        color: palette.currentTimeLine,
-      });
+      const todayColumn = geometry.dayColumns.find((col) => col.role === 'today');
+      if (todayColumn) {
+        drawCurrentTimeLine(ctx, {
+          x: todayColumn.dropzoneRect.x,
+          width: todayColumn.dropzoneRect.width,
+          y: minutesToTimelineY(currentTimeMinutes, timelineRange, rightTopInset),
+          color: palette.currentTimeLine,
+        });
+      }
     }
 
     if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes !== null) {
       const snappedStart = pointerState.previewStartMinutes;
       const clampedDuration = Math.min(pointerState.durationMinutes, timelineRange.endMinutes - snappedStart);
+      const previewColumn = pointerState.previewDate
+        ? geometry.dayColumns.find((col) => col.date === pointerState.previewDate)
+        : undefined;
+      const previewDropRect = previewColumn?.dropzoneRect ?? geometry.dropzoneRect;
       const slideRect = {
-        x: dropX + 2,
-        y: minutesToTimelineY(snappedStart, timelineRange),
-        width: Math.max(0, dropW - 4),
+        x: previewDropRect.x + 2,
+        y: minutesToTimelineY(snappedStart, timelineRange, rightTopInset),
+        width: Math.max(0, previewDropRect.width - 4),
         height: Math.max(22.5, clampedDuration * PIXELS_PER_MINUTE),
       };
       ctx.save();
@@ -802,15 +985,20 @@ export function TimetableCanvasBoard({
     if (pointerState.phase === 'dragging' && pointerState.previewStartMinutes !== null) {
       const snappedStart = pointerState.previewStartMinutes;
       const clampedDuration = Math.min(pointerState.durationMinutes, timelineRange.endMinutes - snappedStart);
-      const indicatorY = minutesToTimelineY(snappedStart, timelineRange) - scrollRef.current.right;
+      const indicatorY = minutesToTimelineY(snappedStart, timelineRange, rightTopInset) - scrollRef.current.right;
       const { rightPaneRect } = geometry;
-      if (indicatorY >= rightPaneRect.y && indicatorY <= rightPaneRect.y + rightPaneRect.height) {
+      const previewColumn = pointerState.previewDate
+        ? geometry.dayColumns.find((col) => col.date === pointerState.previewDate)
+        : undefined;
+      const previewDropRect = previewColumn?.dropzoneRect ?? geometry.dropzoneRect;
+      const ticketLeftX = previewDropRect.x + 2;
+      if (indicatorY >= rightTopInset && indicatorY <= rightPaneRect.y + rightPaneRect.height) {
         drawDropTimeIndicator(ctx, {
           badgeLabel: formatDropTimeBadge(
             { startMinutes: snappedStart, durationMinutes: clampedDuration },
             labels.timetable_record_minutes_chip,
           ),
-          railLeftX: rightPaneRect.x,
+          anchorRightX: ticketLeftX,
           y: indicatorY,
           canvasHeight: currentSize.height,
           color: theme.primary,
@@ -818,19 +1006,27 @@ export function TimetableCanvasBoard({
       }
     }
 
-    if (pointerState.phase === 'resizing' && visibleSlots[String(pointerState.issueId)]) {
+    const resizingKey = pointerState.phase === 'resizing' ? String(pointerState.issueId) : null;
+    const resizingExists = pointerState.phase === 'resizing' && resizingKey !== null
+      && Boolean((pointerState.date ? visibleSlotsByDate[pointerState.date] : visibleSlots)?.[resizingKey]);
+    if (pointerState.phase === 'resizing' && resizingExists) {
       const { startMinutes } = pointerState;
       const durationMinutes = pointerState.previewDurationMinutes;
       const endMinutes = startMinutes + durationMinutes;
-      const indicatorY = minutesToTimelineY(endMinutes, timelineRange) - scrollRef.current.right;
+      const indicatorY = minutesToTimelineY(endMinutes, timelineRange, rightTopInset) - scrollRef.current.right;
       const { rightPaneRect } = geometry;
-      if (indicatorY >= rightPaneRect.y && indicatorY <= rightPaneRect.y + rightPaneRect.height) {
+      const resizeColumn = pointerState.date
+        ? geometry.dayColumns.find((col) => col.date === pointerState.date)
+        : undefined;
+      const resizeDropRect = resizeColumn?.dropzoneRect ?? geometry.dropzoneRect;
+      const ticketLeftX = resizeDropRect.x + 2;
+      if (indicatorY >= rightTopInset && indicatorY <= rightPaneRect.y + rightPaneRect.height) {
         drawDropTimeIndicator(ctx, {
           badgeLabel: formatDropTimeBadge(
             { startMinutes, durationMinutes },
             labels.timetable_record_minutes_chip,
           ),
-          railLeftX: rightPaneRect.x,
+          anchorRightX: ticketLeftX,
           y: indicatorY,
           canvasHeight: currentSize.height,
           color: theme.primary,
@@ -842,7 +1038,7 @@ export function TimetableCanvasBoard({
       const colCardWidth = geometry.leftColumns[0]?.rect.width ?? (LEFT_PANE_WIDTH - 20);
       const overlayWidth = Math.max(180, Math.min(colCardWidth, Math.max(180, dropW - 4)));
       const overlayHeight = Math.max(22.5, pointerState.durationMinutes * PIXELS_PER_MINUTE);
-      const startMinutesFallback = dailyState.slots[String(pointerState.issueId)]?.startMinutes ?? timelineRange.startMinutes;
+      const startMinutesFallback = allSlotsByIssueId[String(pointerState.issueId)]?.startMinutes ?? timelineRange.startMinutes;
       ctx.save();
       ctx.globalAlpha = 0.9;
       drawTimetableSlotCard(
@@ -878,10 +1074,13 @@ export function TimetableCanvasBoard({
         geometry.leftPaneRect.width,
         data,
         leftTopInset,
+        geometry.rightTopInset,
       );
       applyCursor(getTimetableCursor('idle', idleHit.kind));
     }
   }, [
+    allScheduledIssueIds,
+    allSlotsByIssueId,
     applyCursor,
     cardDisplayMode,
     cardIssueById,
@@ -889,10 +1088,12 @@ export function TimetableCanvasBoard({
     currentTimeMinutes,
     dailyState,
     data,
+    dayColumnInputs,
     entityById,
     expandedIssueIds,
     visibleBands,
     visibleSlots,
+    visibleSlotsByDate,
     fontSize,
     labels,
     leftCardIssues,
@@ -902,6 +1103,7 @@ export function TimetableCanvasBoard({
     metrics,
     onStartFocus,
     priorityIndexById,
+    showDayHeaders,
     timelineRange,
     trackerCatalog,
     trackerNameById,
@@ -996,7 +1198,8 @@ export function TimetableCanvasBoard({
     const point = toLocalPoint(event);
     lastPointerRef.current = point;
     const leftPaneWidthValue = geometryRef.current?.leftPaneRect.width ?? resolveLeftPaneWidth(leftPaneWidth, leftColumns?.length ?? 1, measuredCanvasWidth);
-    const hit = hitTestTimetableCanvas(point, hitSnapshotRef.current, scrollRef.current, leftPaneWidthValue, data, leftTopInset);
+    const rightTopInsetValue = geometryRef.current?.rightTopInset ?? 0;
+    const hit = hitTestTimetableCanvas(point, hitSnapshotRef.current, scrollRef.current, leftPaneWidthValue, data, leftTopInset, rightTopInsetValue);
 
     if (hit.kind === 'pane_divider') {
       const canvasWidth = readCanvasSize(hostRef.current, canvasRef.current).width;
@@ -1020,7 +1223,11 @@ export function TimetableCanvasBoard({
       return;
     }
     if (hit.kind === 'slot_remove') {
-      onRemoveSlot(hit.issueId);
+      if (hit.date && onRemoveSlotOnDate) {
+        onRemoveSlotOnDate(hit.date, hit.issueId);
+      } else {
+        onRemoveSlot(hit.issueId);
+      }
       return;
     }
     if (hit.kind === 'left_subtask_check') {
@@ -1103,6 +1310,7 @@ export function TimetableCanvasBoard({
     if (hit.kind === 'slot_resize') {
       pointerRef.current = startTimetableResize({
         issueId: hit.issueId,
+        ...(hit.date ? { date: hit.date } : {}),
         pointerId: event.pointerId,
         startY: point.y,
         startMinutes: hit.startMinutes,
@@ -1115,7 +1323,7 @@ export function TimetableCanvasBoard({
       return;
     }
     if (hit.kind === 'left_card' || hit.kind === 'left_card_subject') {
-      const existing = dailyState.slots[String(hit.issueId)];
+      const existing = allSlotsByIssueId[String(hit.issueId)];
       pointerRef.current = startTimetableCardPress({
         issueId: hit.issueId,
         source: 'left',
@@ -1138,6 +1346,7 @@ export function TimetableCanvasBoard({
       pointerRef.current = startTimetableCardPress({
         issueId: hit.issueId,
         source: 'slot',
+        ...(hit.date ? { sourceDate: hit.date } : {}),
         pointerId: event.pointerId,
         point,
         offset: {
@@ -1153,7 +1362,8 @@ export function TimetableCanvasBoard({
 
   const syncIdleCursorAtPoint = (point: { x: number; y: number }) => {
     const leftPaneWidthValue = geometryRef.current?.leftPaneRect.width ?? resolveLeftPaneWidth(leftPaneWidth, leftColumns?.length ?? 1, measuredCanvasWidth);
-    const hit = hitTestTimetableCanvas(point, hitSnapshotRef.current, scrollRef.current, leftPaneWidthValue, data, leftTopInset);
+    const rightTopInsetValue = geometryRef.current?.rightTopInset ?? 0;
+    const hit = hitTestTimetableCanvas(point, hitSnapshotRef.current, scrollRef.current, leftPaneWidthValue, data, leftTopInset, rightTopInsetValue);
     const nextHover = computeHoverState(hit);
     if (!sameHoverState(hoverRef.current, nextHover)) {
       hoverRef.current = nextHover;
@@ -1199,6 +1409,7 @@ export function TimetableCanvasBoard({
         leftPaneRect,
         resolvedSnap,
         timelineRange,
+        geometryRef.current?.dayColumns,
       );
       pointerRef.current = nextPointer;
       setIsDragging(nextPointer.phase === 'dragging' || nextPointer.phase === 'resizing');
@@ -1244,11 +1455,23 @@ export function TimetableCanvasBoard({
       }
     } else if (action.kind === 'place_or_move') {
       const clampedDuration = Math.min(action.durationMinutes, timelineRange.endMinutes - action.startMinutes);
-      onPlaceOrMoveSlot(action.issueId, action.startMinutes, clampedDuration);
+      if (action.date && onPlaceOrMoveSlotOnDate) {
+        onPlaceOrMoveSlotOnDate(action.date, action.issueId, action.startMinutes, clampedDuration);
+      } else {
+        onPlaceOrMoveSlot(action.issueId, action.startMinutes, clampedDuration);
+      }
     } else if (action.kind === 'remove_slot') {
-      onRemoveSlot(action.issueId);
+      if (action.date && onRemoveSlotOnDate) {
+        onRemoveSlotOnDate(action.date, action.issueId);
+      } else {
+        onRemoveSlot(action.issueId);
+      }
     } else if (action.kind === 'resize') {
-      onResizeSlot(action.issueId, action.durationMinutes);
+      if (action.date && onResizeSlotOnDate) {
+        onResizeSlotOnDate(action.date, action.issueId, action.durationMinutes);
+      } else {
+        onResizeSlot(action.issueId, action.durationMinutes);
+      }
     }
   };
 
@@ -1510,15 +1733,29 @@ export function TimetableCanvasBoard({
           </div>
         ))}
 
-        {slotLayoutItems.map((item) => {
-          const { slot, columnIndex, columnCount, isOverlapping } = item;
+        {showDayHeaders && dayColumnInputs ? (
+          <div data-testid="timetable-day-headers">
+            {dayColumnInputs.map((col) => (
+              <span key={col.date} data-testid={`timetable-day-header-${col.date}`} data-role={col.role}>
+                {col.label}
+              </span>
+            ))}
+          </div>
+        ) : null}
+
+        {mirrorSlotItems.map((item) => {
+          const { slot, columnIndex, columnCount, isOverlapping, date: slotDate, role: slotRole } = item;
+          const isProtected = slotRole === 'yesterday';
+          const isToday = slotRole === 'today';
           const entity = entityById.get(slot.issueId);
           const slotIssue = cardIssueById.get(slot.issueId);
           const busy = isBusy(slot.issueId);
           return (
             <div
-              key={slot.issueId}
+              key={`${slotDate}:${slot.issueId}`}
               data-testid={`timetable-slot-${slot.issueId}`}
+              data-date={slotDate}
+              data-protected={isProtected ? 'true' : 'false'}
               data-overlapping={isOverlapping ? 'true' : 'false'}
               style={{ left: `${(columnIndex / columnCount) * 100}%`, width: `${100 / columnCount}%` }}
             >
@@ -1575,7 +1812,7 @@ export function TimetableCanvasBoard({
                   edit
                 </button>
               ) : null}
-              {onStartFocus ? (
+              {onStartFocus && isToday ? (
                 <button
                   type="button"
                   aria-label={`${labels.timetable_timer_start ?? 'Start focus timer'} slot #${slot.issueId}`}
@@ -1587,27 +1824,43 @@ export function TimetableCanvasBoard({
               <button
                 type="button"
                 aria-label={`${labels.timetable_exec_remove_slot ?? 'Remove slot'} #${slot.issueId}`}
-                onClick={() => onRemoveSlot(slot.issueId)}
+                onClick={() => {
+                  if (showDayHeaders && onRemoveSlotOnDate) {
+                    onRemoveSlotOnDate(slotDate, slot.issueId);
+                  } else {
+                    onRemoveSlot(slot.issueId);
+                  }
+                }}
               >
                 ×
               </button>
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label={`${labels.timetable_exec_resize_slot ?? 'Resize slot duration'} #${slot.issueId}`}
-                data-testid={`timetable-resize-${slot.issueId}`}
-                tabIndex={0}
-                onKeyDown={(event) => {
-                  const step = resolveSnapMinutes(snapMinutes);
-                  if (event.key === 'ArrowDown') {
-                    event.preventDefault();
-                    onResizeSlot(slot.issueId, slot.durationMinutes + step);
-                  } else if (event.key === 'ArrowUp') {
-                    event.preventDefault();
-                    onResizeSlot(slot.issueId, slot.durationMinutes - step);
-                  }
-                }}
-              />
+              {!isProtected ? (
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label={`${labels.timetable_exec_resize_slot ?? 'Resize slot duration'} #${slot.issueId}`}
+                  data-testid={`timetable-resize-${slot.issueId}`}
+                  tabIndex={0}
+                  onKeyDown={(event) => {
+                    const step = resolveSnapMinutes(snapMinutes);
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      if (showDayHeaders && onResizeSlotOnDate) {
+                        onResizeSlotOnDate(slotDate, slot.issueId, slot.durationMinutes + step);
+                      } else {
+                        onResizeSlot(slot.issueId, slot.durationMinutes + step);
+                      }
+                    } else if (event.key === 'ArrowUp') {
+                      event.preventDefault();
+                      if (showDayHeaders && onResizeSlotOnDate) {
+                        onResizeSlotOnDate(slotDate, slot.issueId, slot.durationMinutes - step);
+                      } else {
+                        onResizeSlot(slot.issueId, slot.durationMinutes - step);
+                      }
+                    }
+                  }}
+                />
+              ) : null}
             </div>
           );
         })}
@@ -1615,7 +1868,7 @@ export function TimetableCanvasBoard({
         {leftIssues.length === 0 ? (
           <span>{labels.timetable_exec_left_empty ?? 'No issues in the selected target columns.'}</span>
         ) : null}
-        {slotLayoutItems.length === 0 ? (
+        {mirrorSlotItems.length === 0 ? (
           <span>{labels.timetable_exec_timeline_empty ?? 'Drag a card from the left pane here to place a 30-minute slot.'}</span>
         ) : null}
       </div>

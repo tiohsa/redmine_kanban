@@ -425,4 +425,24 @@ describe('TimetableSettingsModal', () => {
     expect(startSelect.closest('.rk-timetable-settings-body')?.contains(endSelect)).toBe(true);
     expect(screen.getByRole('button', { name: '保存' }).closest('.rk-timetable-settings-footer')?.className).toContain('rk-modal-actions');
   });
+
+  it('configures and persists maxTimelineDays (1-5) defaulting to 5', async () => {
+    const onClose = vi.fn();
+    const view = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+
+    const select = screen.getByLabelText('Max timeline days') as HTMLSelectElement;
+    expect(select.value).toBe('5');
+    fireEvent.change(select, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    const saved = JSON.parse(localStorage.getItem('rk_timetable_settings:/projects/demo/kanban:user:7')!);
+    expect(saved.maxTimelineDays).toBe(3);
+    view.unmount();
+
+    const remount = renderWithQueryClient(true, onClose);
+    await screen.findByRole('option', { name: 'レビュー' });
+    expect((screen.getByLabelText('Max timeline days') as HTMLSelectElement).value).toBe('3');
+    remount.unmount();
+  });
 });

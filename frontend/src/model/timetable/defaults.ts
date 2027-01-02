@@ -2,6 +2,7 @@ import {
   TIMETABLE_SCHEMA_VERSION,
   type FixedBand,
   type TimetableDailyState,
+  type TimetableMaxDays,
   type TimetableSettings,
   type TimetableStatusOption,
 } from './types';
@@ -16,6 +17,11 @@ export const DEFAULT_TIMELINE_SNAP_MINUTES = 15;
 export const TIMELINE_SLOT_STEP_MINUTES = 1;
 export const DEFAULT_SLOT_DURATION_MINUTES = 30;
 export const TIMELINE_DEFAULT_DURATION_OPTIONS = [15, 20, 30, 45, 60] as const;
+export const TIMELINE_MAX_DAYS_OPTIONS = [1, 2, 3, 4, 5] as const;
+export const MIN_TIMELINE_DAYS = 1;
+export const MAX_TIMELINE_DAYS = 5;
+export const DEFAULT_MAX_TIMELINE_DAYS: TimetableMaxDays = 5;
+export const DEFAULT_DISPLAY_TIMELINE_DAYS: TimetableMaxDays = 1;
 export const DEFAULT_AUTO_SHIFT_ON_HEAVY_INTERRUPT = true;
 export const MIN_SLOT_DURATION_MINUTES = 15;
 export const RECOMMENDED_MAX_SLOT_DURATION_MINUTES = 90;

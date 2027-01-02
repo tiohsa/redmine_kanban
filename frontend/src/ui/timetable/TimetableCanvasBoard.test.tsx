@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardData, BoardIssueEntity } from '../../model/board/types';
 import { createEmptyTimetableDailyState } from '../../model/timetable/defaults';
@@ -14,6 +14,8 @@ function createContextSpy() {
   const drawnTexts: string[] = [];
   const overlayTexts: string[] = [];
   const overlayCardFills: Array<{ topY: number; bottomY: number }> = [];
+  const placedCardFills: Array<{ leftX: number; rightX: number; topY: number; bottomY: number }> = [];
+  const playIconPoints: Array<{ x: number; y: number }> = [];
   const dashedStrokeRects: Array<{ leftX: number; rightX: number; topY: number; bottomY: number }> = [];
   const dashedBorderRects: Array<{ leftX: number; rightX: number; topY: number; bottomY: number; strokeStyle: string }> = [];
   const fillRectCalls: Array<{
@@ -27,8 +29,9 @@ function createContextSpy() {
   }> = [];
   const lineStrokes: Array<{ y: number; strokeStyle: string; dash: number[]; lineWidth: number }> = [];
   const textFills: Array<{ text: string; fillStyle: string }> = [];
+  const textCalls: Array<{ text: string; x: number; y: number }> = [];
   const arcCalls: Array<{ x: number; y: number; radius: number }> = [];
-  const drawEvents: Array<{ kind: 'line' | 'text' | 'overlay'; strokeStyle?: string; y?: number; text?: string }> = [];
+  const drawEvents: Array<{ kind: 'line' | 'text' | 'overlay'; strokeStyle?: string; y?: number; leftX?: number; rightX?: number; text?: string }> = [];
   let pathMinX = Number.POSITIVE_INFINITY;
   let pathMaxX = Number.NEGATIVE_INFINITY;
   let pathMinY = Number.POSITIVE_INFINITY;
@@ -113,6 +116,9 @@ function createContextSpy() {
         overlayCardFills.push({ topY: pathMinY, bottomY: pathMaxY });
         drawEvents.push({ kind: 'overlay', y: pathMinY });
       }
+      if (ctx.globalAlpha === 0.06 && Number.isFinite(pathMinX) && Number.isFinite(pathMaxX) && Number.isFinite(pathMinY) && Number.isFinite(pathMaxY)) {
+        placedCardFills.push({ leftX: pathMinX, rightX: pathMaxX, topY: pathMinY, bottomY: pathMaxY });
+      }
     }),
     stroke: vi.fn(() => {
       if (Number.isFinite(pathMinY) && Number.isFinite(pathMaxY)) {
@@ -123,7 +129,7 @@ function createContextSpy() {
             dash: [...currentDash],
             lineWidth: ctx.lineWidth,
           });
-          drawEvents.push({ kind: 'line', strokeStyle: String(ctx.strokeStyle), y: pathMinY });
+          drawEvents.push({ kind: 'line', strokeStyle: String(ctx.strokeStyle), y: pathMinY, leftX: pathMinX, rightX: pathMaxX });
         } else if (currentDash.length > 0 && pathMaxY > pathMinY && pathMaxX > pathMinX) {
           dashedStrokeRects.push({
             leftX: pathMinX,
@@ -134,10 +140,16 @@ function createContextSpy() {
         }
       }
     }),
-    fillText: vi.fn((text: string) => {
+    fillText: vi.fn((text: string, x?: number, y?: number) => {
       drawnTexts.push(text);
       textFills.push({ text, fillStyle: String(ctx.fillStyle) });
+      if (typeof x === 'number' && typeof y === 'number') {
+        textCalls.push({ text, x, y });
+      }
       drawEvents.push({ kind: 'text', text });
+      if (text === '▶' && typeof x === 'number' && typeof y === 'number') {
+        playIconPoints.push({ x, y });
+      }
       if (ctx.globalAlpha === 0.9) {
         overlayTexts.push(text);
       }
@@ -159,11 +171,14 @@ function createContextSpy() {
     drawnTexts,
     overlayTexts,
     overlayCardFills,
+    placedCardFills,
+    playIconPoints,
     dashedStrokeRects,
     dashedBorderRects,
     fillRectCalls,
     lineStrokes,
     textFills,
+    textCalls,
     arcCalls,
     drawEvents,
   };
@@ -1302,6 +1317,364 @@ describe('TimetableCanvasBoard', () => {
 
         fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 520, clientY: slotCenterY + 45 });
         expect(onPlaceOrMoveSlot).toHaveBeenCalledWith(10, 630, 60);
+      } finally {
+        raf.restore();
+      }
+    });
+  });
+
+  describe('multi-day columns', () => {
+    const fiveDayColumns = [
+      { date: '2026-05-09', offsetDays: -1, role: 'yesterday' as const },
+      { date: '2026-05-10', offsetDays: 0, role: 'today' as const },
+      { date: '2026-05-11', offsetDays: 1, role: 'future' as const },
+      { date: '2026-05-12', offsetDays: 2, role: 'future' as const },
+      { date: '2026-05-13', offsetDays: 3, role: 'future' as const },
+    ];
+
+    it('renders day column headers in order and draws current time line only across the today column', () => {
+      vi.setSystemTime(new Date(2026, 4, 10, 10, 30, 0));
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          dayColumns: fiveDayColumns,
+          dailyState: {
+            version: 1,
+            date: '2026-05-10',
+            updatedAt: 1,
+            slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+            slotsByDate: {
+              '2026-05-09': { '20': { issueId: 20, startMinutes: 660, durationMinutes: 30 } },
+              '2026-05-10': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+            },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+        });
+        raf.flush();
+
+        expect(screen.getByTestId('timetable-day-header-2026-05-09').textContent).toBe('Yesterday 05/09');
+        expect(screen.getByTestId('timetable-day-header-2026-05-10').textContent).toBe('Today 05/10');
+        expect(screen.getByTestId('timetable-day-header-2026-05-11').textContent).toBe('+1d 05/11');
+        expect(screen.getByTestId('timetable-day-header-2026-05-12').textContent).toBe('+2d 05/12');
+        expect(screen.getByTestId('timetable-day-header-2026-05-13').textContent).toBe('+3d 05/13');
+
+        // Right dropzone width = 960 - 320 - 56 - 12 = 572, split across 5 cols = 114.4 each.
+        // Today column (index 1) spans x = 376 + 114.4 = 490.4 to 604.8.
+        const redLine = spy.drawEvents.find(
+          (event) => event.kind === 'line' && event.strokeStyle === '#ef4444',
+        );
+        expect(redLine?.leftX).toBeCloseTo(490.4, 0);
+        expect(redLine?.rightX).toBeCloseTo(604.8, 0);
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('drops left card onto +1d column, moves across dates, and cancels on Escape', () => {
+      const onPlaceOrMoveSlotOnDate = vi.fn();
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          dayColumns: fiveDayColumns.slice(0, 3),
+          dailyState: {
+            version: 1,
+            date: '2026-05-10',
+            updatedAt: 1,
+            slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+            slotsByDate: {
+              '2026-05-10': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+            },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+          onPlaceOrMoveSlotOnDate,
+        });
+        const canvas = screen.getByTestId('timetable-canvas');
+
+        // Left card #20 is the second card; drop onto +1d column (index 2: x around 850).
+        // Right dropzone width = 572, 3 cols -> 190.67 each: col 0 [376, 566.67], col 1 [566.67, 757.33], col 2 [757.33, 948].
+        const todaySlotCenterY = 28 + 12 + (615 - 540) * 1.5;
+        fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 640, clientY: todaySlotCenterY, button: 0 });
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 840, clientY: todaySlotCenterY });
+        raf.flush();
+        fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 840, clientY: todaySlotCenterY });
+
+        expect(onPlaceOrMoveSlotOnDate).toHaveBeenCalledWith('2026-05-11', 10, 600, 30);
+
+        onPlaceOrMoveSlotOnDate.mockClear();
+        fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 640, clientY: todaySlotCenterY, button: 0 });
+        fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 840, clientY: todaySlotCenterY });
+        fireEvent.keyDown(window, { key: 'Escape' });
+        fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 840, clientY: todaySlotCenterY });
+        expect(onPlaceOrMoveSlotOnDate).not.toHaveBeenCalled();
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('renders yesterday open slots as protected (no play or resize), hides closed yesterday slots, and blocks drops onto yesterday', () => {
+      const onPlaceOrMoveSlotOnDate = vi.fn();
+      const closedEntity = makeEntity(30, 'Closed Yesterday', { is_closed: true, status_is_closed: true });
+      const dataWithClosed = makeBoardData([makeEntity(10, 'Alpha'), makeEntity(20, 'Beta'), closedEntity], [10, 20, 30]);
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          data: dataWithClosed,
+          closedIssueIds: new Set([30]),
+          dayColumns: fiveDayColumns.slice(0, 3),
+          dailyState: {
+            version: 1,
+            date: '2026-05-10',
+            updatedAt: 1,
+            slots: {},
+            slotsByDate: {
+              '2026-05-09': {
+                '20': { issueId: 20, startMinutes: 600, durationMinutes: 30 },
+                '30': { issueId: 30, startMinutes: 660, durationMinutes: 30 },
+              },
+            },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+          onStartFocus: vi.fn(),
+          onPlaceOrMoveSlotOnDate,
+        });
+        raf.flush();
+
+        const yesterdaySlot = screen.getByTestId('timetable-slot-20');
+        expect(yesterdaySlot.getAttribute('data-protected')).toBe('true');
+        expect(within(yesterdaySlot).queryByRole('button', { name: /Start focus timer/ })).toBeNull();
+        expect(within(yesterdaySlot).queryByTestId('timetable-resize-20')).toBeNull();
+        expect(screen.queryByTestId('timetable-slot-30')).toBeNull();
+
+        const canvas = screen.getByTestId('timetable-canvas');
+        const yesterdaySlotCenterY = 28 + 12 + (615 - 540) * 1.5;
+
+        // Dropping left card onto yesterday column must cancel without calling onPlaceOrMoveSlotOnDate.
+        fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 40, button: 0 });
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 460, clientY: yesterdaySlotCenterY });
+        raf.flush();
+        fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 460, clientY: yesterdaySlotCenterY });
+        expect(onPlaceOrMoveSlotOnDate).not.toHaveBeenCalled();
+
+        // Dragging yesterday open slot to today moves it cleanly.
+        fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 460, clientY: yesterdaySlotCenterY, button: 0 });
+        fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 650, clientY: yesterdaySlotCenterY });
+        raf.flush();
+        fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 650, clientY: yesterdaySlotCenterY });
+        expect(onPlaceOrMoveSlotOnDate).toHaveBeenCalledWith('2026-05-10', 20, 600, 30);
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('shows and hits the focus timer play button only on today slots, hiding it on yesterday and future slots', () => {
+      const onStartFocus = vi.fn();
+      const dataThree = makeBoardData(
+        [makeEntity(10, 'Alpha'), makeEntity(20, 'Beta'), makeEntity(30, 'Gamma')],
+        [10, 20, 30],
+      );
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          data: dataThree,
+          dayColumns: fiveDayColumns.slice(0, 3),
+          dailyState: {
+            version: 1,
+            date: '2026-05-10',
+            updatedAt: 1,
+            slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+            slotsByDate: {
+              '2026-05-09': { '20': { issueId: 20, startMinutes: 600, durationMinutes: 30 } },
+              '2026-05-10': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+              '2026-05-11': { '30': { issueId: 30, startMinutes: 600, durationMinutes: 30 } },
+            },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+          onStartFocus,
+        });
+        raf.flush();
+
+        // Accessibility mirror exposes play button only on today's slot (#10).
+        expect(within(screen.getByTestId('timetable-slot-20')).queryByRole('button', { name: /Start timer/ })).toBeNull();
+        expect(within(screen.getByTestId('timetable-slot-30')).queryByRole('button', { name: /Start timer/ })).toBeNull();
+        const todayPlayButton = within(screen.getByTestId('timetable-slot-10')).getByRole('button', { name: /Start timer/ });
+        fireEvent.click(todayPlayButton);
+        expect(onStartFocus).toHaveBeenCalledTimes(1);
+        expect(onStartFocus).toHaveBeenCalledWith(10);
+
+        // Canvas renders the play icon (▶) only inside today's column [566.67, 757.33].
+        const todayPlayPoints = spy.playIconPoints.filter((pt) => pt.x >= 566 && pt.x <= 758);
+        expect(todayPlayPoints.length).toBeGreaterThan(0);
+        expect(spy.playIconPoints.filter((pt) => pt.x < 566)).toHaveLength(0);
+        expect(spy.playIconPoints.filter((pt) => pt.x > 758)).toHaveLength(0);
+
+        const playPoint = todayPlayPoints[todayPlayPoints.length - 1];
+        const colWidth = 572 / 3;
+
+        // Pointer down at the equivalent play-button position inside +1d (#30) must not trigger onStartFocus.
+        onStartFocus.mockClear();
+        const canvas = screen.getByTestId('timetable-canvas');
+        fireEvent.pointerDown(canvas, { clientX: playPoint.x + colWidth, clientY: playPoint.y, button: 0 });
+        expect(onStartFocus).not.toHaveBeenCalled();
+
+        // Pointer down at the future slot card body also does not trigger onStartFocus.
+        fireEvent.pointerDown(canvas, { clientX: 840, clientY: 145, button: 0 });
+        expect(onStartFocus).not.toHaveBeenCalled();
+
+        // Pointer down on today's play button (#10) triggers onStartFocus(10).
+        fireEvent.pointerDown(canvas, { clientX: playPoint.x, clientY: playPoint.y, button: 0 });
+        expect(onStartFocus).toHaveBeenCalledWith(10);
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('highlights a left-pane card as placed in 1-column mode when scheduled on a future day', () => {
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          dayColumns: fiveDayColumns.slice(0, 3),
+          dailyState: {
+            version: 1,
+            date: '2026-05-10',
+            updatedAt: 1,
+            slots: {},
+            slotsByDate: {
+              '2026-05-11': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+            },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+        });
+        raf.flush();
+
+        // Left pane width is 320, so placed highlight rect must exist only for card #10 (top of left pane).
+        const leftPlacedFills = spy.placedCardFills.filter((rect) => rect.rightX <= 320);
+        expect(leftPlacedFills.length).toBeGreaterThan(0);
+        const uniqueTopYs = [...new Set(leftPlacedFills.map((rect) => Math.round(rect.topY)))];
+        expect(uniqueTopYs).toHaveLength(1);
+        expect(uniqueTopYs[0]).toBeLessThan(60);
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('anchors the drag period badge immediately to the left of the target day column ticket', () => {
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          snapMinutes: 15,
+          dayColumns: fiveDayColumns.slice(0, 3),
+          dailyState: {
+            version: 1,
+            date: '2026-05-10',
+            updatedAt: 1,
+            slots: {},
+            slotsByDate: {},
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+        });
+        const canvas = screen.getByTestId('timetable-canvas');
+        const targetY = 28 + 12 + (600 - 540) * 1.5;
+
+        // Drag card #10 over today column (col 1: x in [566.67, 757.33], ticketLeftX ~ 568.67).
+        fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 40, button: 0 });
+        spy.textCalls.length = 0;
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 650, clientY: targetY });
+        raf.flush();
+
+        const todayBadge = spy.textCalls.find((call) => call.text.includes(' – '));
+        expect(todayBadge?.text).toBe('09:45 – 10:15 (30m)');
+        const todayTextX = todayBadge?.x ?? 0;
+        // Timeline left edge is 320; badge sits to the right of it and immediately left of today's ticket edge (568.67).
+        expect(todayTextX).toBeGreaterThan(320);
+        expect(todayTextX).toBeCloseTo(415.67, 0);
+
+        // Move drag over +1d column (col 2: x in [757.33, 948], ticketLeftX ~ 759.33).
+        spy.textCalls.length = 0;
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 840, clientY: targetY });
+        raf.flush();
+
+        const futureBadge = spy.textCalls.find((call) => call.text.includes(' – '));
+        expect(futureBadge?.text).toBe('09:45 – 10:15 (30m)');
+        const futureTextX = futureBadge?.x ?? 0;
+        expect(futureTextX).toBeGreaterThan(todayTextX);
+        expect(futureTextX).toBeCloseTo(606.33, 0);
+
+        // Escape clears the badge.
+        fireEvent.keyDown(window, { key: 'Escape' });
+        spy.textCalls.length = 0;
+        raf.flush();
+        expect(spy.textCalls.filter((call) => call.text.includes(' – '))).toHaveLength(0);
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('anchors the resize period badge immediately to the left of the resized slot column', () => {
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          snapMinutes: 15,
+          dayColumns: fiveDayColumns.slice(0, 3),
+          dailyState: {
+            version: 1,
+            date: '2026-05-10',
+            updatedAt: 1,
+            slots: {},
+            slotsByDate: {
+              '2026-05-11': { '10': { issueId: 10, startMinutes: 600, durationMinutes: 60 } },
+            },
+            dailyLogs: {},
+            timer: { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null },
+          },
+        });
+        const canvas = screen.getByTestId('timetable-canvas');
+        // Multi-day rightTopInset = 28 + 12 = 40. Slot 600..660 bottom edge = 40 + 120 * 1.5 = 220.
+        fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 840, clientY: 220, button: 0 });
+        spy.textCalls.length = 0;
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 840, clientY: 265 });
+        raf.flush();
+
+        const resizeBadge = spy.textCalls.find((call) => call.text.includes(' – '));
+        expect(resizeBadge?.text).toBe('10:00 – 11:30 (90m)');
+        expect(resizeBadge?.x ?? 0).toBeCloseTo(606.33, 0);
+
+        fireEvent.keyDown(window, { key: 'Escape' });
+        spy.textCalls.length = 0;
+        raf.flush();
+        expect(spy.textCalls.filter((call) => call.text.includes(' – '))).toHaveLength(0);
+      } finally {
+        raf.restore();
+      }
+    });
+
+    it('clamps the drag period badge within the left canvas edge when space left of the ticket is narrower than the badge', () => {
+      const raf = installRafQueue();
+      try {
+        renderBoard({
+          snapMinutes: 15,
+          leftPaneWidth: 240,
+          labels: {
+            timetable_record_minutes_chip: '%{minutes} minutes duration label',
+          },
+          dailyState: makeDailyState({}),
+        });
+        const canvas = screen.getByTestId('timetable-canvas');
+
+        fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 80, button: 0 });
+        spy.textCalls.length = 0;
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 460, clientY: 160 });
+        raf.flush();
+
+        const badge = spy.textCalls.find((call) => call.text.includes(' – '));
+        expect(badge?.text).toBe('09:45 – 10:15 (30 minutes duration label)');
+        // Clamped badgeX = 4 (INDICATOR_EDGE_MARGIN), fillText offset = badgeX + 12 + 16 + 8 = 40.
+        expect(badge?.x).toBe(40);
       } finally {
         raf.restore();
       }
