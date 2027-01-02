@@ -305,10 +305,12 @@ describe('TimetableExecutionView', () => {
     expect(await screen.findByTestId('timetable-canvas')).toBeTruthy();
     expect(screen.queryByTestId('timetable-timer-bar')).toBeNull();
     expect(canvas.parentElement?.hasAttribute('hidden')).toBe(true);
+    expect(document.querySelector('.rk-root')?.classList.contains('rk-root-timetable')).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'カンバン' }));
     expect(canvas.parentElement?.hasAttribute('hidden')).toBe(false);
     expect(screen.queryByTestId('timetable-canvas')).toBeNull();
+    expect(document.querySelector('.rk-root')?.classList.contains('rk-root-timetable')).toBe(false);
   });
 
   it('shows left-pane cards, unrecorded badge, subtask toggle isolation, and renders existing extraIssueIds without add-from-other picker', () => {
@@ -380,7 +382,9 @@ describe('TimetableExecutionView', () => {
     const headerRight = container.querySelector('.rk-timetable-exec-header-right') as HTMLElement;
     expect(within(headerLeft).getByText(`今日の実行 (${TODAY} 09:00–18:00)`)).toBeTruthy();
     expect(container.querySelector('.rk-timetable-date-label')).toBeNull();
-    expect(cssContent).toMatch(/\.rk-timetable-exec-header\s*\{[^}]*min-height:\s*40px;[^}]*padding:\s*4px 16px;/);
+    expect(cssContent).toMatch(/\.rk-timetable-exec-header\s*\{[^}]*box-sizing:\s*border-box;[^}]*min-height:\s*36px;[^}]*padding:\s*0 16px 4px;/);
+    expect(cssContent).toMatch(/\.rk-timetable-exec-title,\s*#redmine-kanban-root\s+\.rk-timetable-exec-title\s*\{[^}]*margin:\s*0;[^}]*padding:\s*0;/);
+    expect(cssContent).toMatch(/\.rk-root\.rk-root-timetable\s*\{[^}]*margin-top:\s*0;/);
     const backBtn = within(headerRight).getByRole('button', { name: 'カンバン' });
     const clearBtn = within(headerRight).getByRole('button', { name: '未完了枠を一括解除' });
     const lightBtn = within(headerRight).getByRole('button', { name: '軽微な割り込み' });
@@ -816,5 +820,25 @@ describe('TimetableExecutionView', () => {
     );
 
     expect(screen.getByTestId('timetable-out-of-range-notice').textContent).toBe('範囲外の予定が 2 件あります');
+  });
+
+  it('pins the execution header wrap as sticky above canvas dragging and below rollover modal', () => {
+    const readZIndex = (selectorPattern: RegExp): number => {
+      const match = cssContent.match(selectorPattern);
+      return Number(match?.[1]);
+    };
+
+    const headerWrapRule = cssContent.match(/\.rk-timetable-exec-header-wrap\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(headerWrapRule).toMatch(/position:\s*sticky;/);
+    expect(headerWrapRule).toMatch(/top:\s*0;/);
+    expect(headerWrapRule).toMatch(/background:\s*var\(--rk-bg-surface\);/);
+
+    const draggingZ = readZIndex(/\.rk-timetable-canvas\.is-dragging\s*\{[^}]*z-index:\s*(\d+);/);
+    const headerWrapZ = readZIndex(/\.rk-timetable-exec-header-wrap\s*\{[^}]*z-index:\s*(\d+);/);
+    const rolloverZ = readZIndex(/\.rk-timetable-rollover-backdrop\s*\{[^}]*z-index:\s*(\d+);/);
+    expect(draggingZ < headerWrapZ && headerWrapZ < rolloverZ).toBe(true);
+
+    const execRule = cssContent.match(/\.rk-timetable-exec\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(execRule).not.toMatch(/overflow:\s*hidden/);
   });
 });

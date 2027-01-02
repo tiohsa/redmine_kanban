@@ -344,7 +344,7 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
 
   return (
     <div
-      className={`rk-root${fullWindow ? ' rk-root-fullwindow' : ''}`}
+      className={`rk-root${fullWindow ? ' rk-root-fullwindow' : ''}${viewMode === 'timetable' ? ' rk-root-timetable' : ''}`}
       data-rk-theme={colorTheme}
     >
       <KanbanPopupHost
