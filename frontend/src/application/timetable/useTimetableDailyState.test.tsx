@@ -200,4 +200,65 @@ describe('useTimetableDailyState', () => {
       }
     }
   });
+
+  it('removeDeletedIssues removes slot, extraIssueIds, and active timer while preserving dailyLogs and persisting across remount', () => {
+    localStorage.setItem(DAILY_KEY, JSON.stringify({
+      version: 1,
+      date: TODAY,
+      updatedAt: 100,
+      slots: {
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+        '20': { issueId: 20, startMinutes: 660, durationMinutes: 30 },
+      },
+      dailyLogs: { '10': { unrecordedSeconds: 90, recordedSeconds: 0, extensionCount: 0 } },
+      timer: { mode: 'focus', issueId: 10, returnIssueId: null, startedAt: 50 },
+      extraIssueIds: [10, 20],
+    }));
+    const { result, unmount } = renderHook(() => useTimetableDailyState({
+      dataUrl: DATA_URL,
+      userId: 7,
+      today: TODAY,
+    }));
+
+    act(() => {
+      result.current.removeDeletedIssues([10]);
+    });
+
+    expect(Object.keys(result.current.state.slots)).toEqual(['20']);
+    expect(result.current.state.extraIssueIds).toEqual([20]);
+    expect(result.current.state.timer).toEqual({ mode: 'idle', issueId: null, returnIssueId: null, startedAt: null });
+    expect(result.current.state.dailyLogs).toEqual({ '10': { unrecordedSeconds: 90, recordedSeconds: 0, extensionCount: 0 } });
+    expect(result.current.state.updatedAt).toBeGreaterThan(100);
+
+    unmount();
+    const remounted = renderHook(() => useTimetableDailyState({
+      dataUrl: DATA_URL,
+      userId: 7,
+      today: TODAY,
+    }));
+    expect(Object.keys(remounted.result.current.state.slots)).toEqual(['20']);
+  });
+
+  it('removeDeletedIssues skips localStorage writes when none of the deleted IDs exist', () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const { result } = renderHook(() => useTimetableDailyState({
+      dataUrl: DATA_URL,
+      userId: 7,
+      today: TODAY,
+    }));
+
+    act(() => {
+      result.current.placeOrMove(10, 600, 30);
+    });
+    const updatedAtBefore = result.current.state.updatedAt;
+    setItemSpy.mockClear();
+
+    act(() => {
+      result.current.removeDeletedIssues([999]);
+    });
+
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(result.current.state.updatedAt).toBe(updatedAtBefore);
+    expect(Object.keys(result.current.state.slots)).toEqual(['10']);
+  });
 });

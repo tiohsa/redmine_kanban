@@ -17,6 +17,7 @@ import {
   parseTimetableDailyState,
   placeOrMoveSlot,
   prependExtraIssueId,
+  removeDeletedIssues,
   removeSlot,
   resizeSlot,
   resolveDefaultSlotDurationMinutes,
@@ -198,6 +199,13 @@ export function useTimetableDailyState({
     [updateState],
   );
 
+  const removeDeleted = useCallback(
+    (issueIds: readonly number[]) => {
+      updateState((current, now) => removeDeletedIssues(current, issueIds, now));
+    },
+    [updateState],
+  );
+
   const clearUnclosed = useCallback(
     (closedIssueIds: ReadonlySet<number>) => {
       updateState((current, now) => clearUnclosedSlots(current, closedIssueIds, now));
@@ -225,6 +233,7 @@ export function useTimetableDailyState({
     placeOrMove,
     resize,
     remove,
+    removeDeletedIssues: removeDeleted,
     clearUnclosed,
     prependExtraIssue,
   };

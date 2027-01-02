@@ -76,6 +76,7 @@ function renderActions(options: {
   isWorkTimerIssue?: (issueId: number) => boolean;
   timeEntryOnClose?: boolean;
   setIframeTimeEntryOperation?: (value: import('./iframe/timeEntryOperation').TimeEntryOperation | null) => void;
+  onIssuesDeleted?: (issueIds: readonly number[]) => void;
 } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const setError = options.setError ?? vi.fn();
@@ -95,6 +96,7 @@ function renderActions(options: {
       setNotice,
       setError,
       setIframeTimeEntryOperation,
+      onIssuesDeleted: options.onIssuesDeleted,
     }),
     { wrapper: createWrapper(queryClient) },
   );
@@ -888,5 +890,68 @@ describe('useKanbanActions snapshot-invalidated success', () => {
     expect(setError).not.toHaveBeenCalled();
     expect(queryClient.getQueryData<BoardData>(['kanban', 'board'])?.issues[0]?.status_id).toBe(1);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('onIssuesDeleted callback', () => {
+  it('calls onIssuesDeleted with deduplicated requested and cascaded deleted_issue_ids on success', async () => {
+    const board = makeBoardData(makeIssue(2));
+    const onIssuesDeleted = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true,
+      deleted_issue_ids: [2, 5, 2],
+    }), { status: 200 }));
+    const { result } = renderActions({ data: board, onIssuesDeleted });
+
+    await act(async () => {
+      await result.current.deleteIssue(2, board.issues[0]);
+    });
+
+    expect(onIssuesDeleted).toHaveBeenCalledTimes(1);
+    expect(onIssuesDeleted).toHaveBeenCalledWith([2, 5]);
+  });
+
+  it('calls onIssuesDeleted with the requested issueId when snapshot invalidation returns empty deleted_issue_ids', async () => {
+    const board = makeBoardData(makeIssue(2));
+    const onIssuesDeleted = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      if ((init?.method ?? 'GET') === 'DELETE') {
+        return new Response(JSON.stringify({
+          ok: true,
+          deleted_issue_ids: [],
+          invalidations: { board_snapshot: true },
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify(board), { status: 200 });
+    });
+    const { result } = renderActions({ data: board, onIssuesDeleted });
+
+    await act(async () => {
+      await result.current.deleteIssue(2, board.issues[0]);
+    });
+
+    expect(onIssuesDeleted).toHaveBeenCalledTimes(1);
+    expect(onIssuesDeleted).toHaveBeenCalledWith([2]);
+  });
+
+  it.each([
+    ['ok: false', async () => new Response(JSON.stringify({ ok: false, message: 'Denied' }), { status: 200 })],
+    ['HTTP 403', async () => new Response(JSON.stringify({ ok: false, message: 'Forbidden' }), { status: 403 })],
+    ['HTTP 409', async () => new Response(JSON.stringify({ ok: false, message: 'Conflict' }), { status: 409 })],
+    ['HTTP 422', async () => new Response(JSON.stringify({ ok: false, message: 'Invalid' }), { status: 422 })],
+    ['network error', async () => { throw new Error('Network down'); }],
+  ] as const)('does not call onIssuesDeleted on delete failure (%s)', async (_label, mockFetch) => {
+    const board = makeBoardData(makeIssue(2));
+    const onIssuesDeleted = vi.fn();
+    const setError = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(mockFetch);
+    const { result } = renderActions({ data: board, onIssuesDeleted, setError });
+
+    await act(async () => {
+      await result.current.deleteIssue(2, board.issues[0]);
+    });
+
+    expect(onIssuesDeleted).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenCalledTimes(1);
   });
 });

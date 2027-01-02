@@ -25,6 +25,7 @@ import {
   placeHeavyInterruptSlot,
   placeOrMoveSlot,
   prependExtraIssueId,
+  removeDeletedIssues,
   removeSlot,
   resizeSlot,
   resolveAutoShiftOnHeavyInterrupt,
@@ -350,6 +351,71 @@ describe('timetable slot manipulation and overlap detection', () => {
     const cleared = clearAllSlots(state, 140);
     expect(cleared.slots).toEqual({});
     expect(cleared.dailyLogs).toEqual(logs);
+  });
+
+  it('removeDeletedIssues removes matching and cascaded slots while preserving other slots and dailyLogs', () => {
+    const logs = { '10': { unrecordedSeconds: 120, recordedSeconds: 60, extensionCount: 1 } };
+    let state: TimetableDailyState = { ...createEmptyTimetableDailyState('2026-05-01', 100), dailyLogs: logs };
+    state = placeOrMoveSlot(state, 10, 540, 30, 110);
+    state = placeOrMoveSlot(state, 20, 600, 30, 120);
+    state = placeOrMoveSlot(state, 30, 660, 30, 130);
+
+    const next = removeDeletedIssues(state, [10, 20], 200);
+    expect(Object.keys(next.slots)).toEqual(['30']);
+    expect(next.dailyLogs).toEqual(logs);
+    expect(next.updatedAt).toBe(200);
+  });
+
+  it('removeDeletedIssues removes matching extraIssueIds and omits the property when emptied', () => {
+    const state: TimetableDailyState = {
+      ...createEmptyTimetableDailyState('2026-05-01', 100),
+      extraIssueIds: [10, 20],
+    };
+
+    const partial = removeDeletedIssues(state, [10], 110);
+    expect(partial.extraIssueIds).toEqual([20]);
+
+    const emptied = removeDeletedIssues(partial, [20], 120);
+    expect('extraIssueIds' in emptied).toBe(false);
+    expect(emptied.updatedAt).toBe(120);
+  });
+
+  it('removeDeletedIssues stops active timer when deleted or clears returnIssueId when only return target is deleted', () => {
+    const activeState: TimetableDailyState = {
+      ...createEmptyTimetableDailyState('2026-05-01', 100),
+      timer: { mode: 'focus', issueId: 10, returnIssueId: null, startedAt: 50 },
+    };
+    expect(removeDeletedIssues(activeState, [10], 200).timer).toEqual({
+      mode: 'idle',
+      issueId: null,
+      returnIssueId: null,
+      startedAt: null,
+    });
+
+    const interruptState: TimetableDailyState = {
+      ...createEmptyTimetableDailyState('2026-05-01', 100),
+      timer: { mode: 'light_interruption', issueId: 99, returnIssueId: 10, startedAt: 50 },
+    };
+    expect(removeDeletedIssues(interruptState, [10], 210).timer).toEqual({
+      mode: 'light_interruption',
+      issueId: 99,
+      returnIssueId: null,
+      startedAt: 50,
+    });
+  });
+
+  it('removeDeletedIssues returns the same state reference when no deleted IDs match or input is invalid', () => {
+    let state = createEmptyTimetableDailyState('2026-05-01', 100);
+    state = placeOrMoveSlot(state, 10, 540, 30, 110);
+    state = {
+      ...state,
+      extraIssueIds: [20],
+      timer: { mode: 'focus', issueId: 10, returnIssueId: 30, startedAt: 50 },
+    };
+
+    expect(removeDeletedIssues(state, [], 200)).toBe(state);
+    expect(removeDeletedIssues(state, [0, -1, 1.5, Number.NaN], 200)).toBe(state);
+    expect(removeDeletedIssues(state, [999], 200)).toBe(state);
   });
 
   it('detects overlapping slots using half-open intervals at 1-minute precision', () => {

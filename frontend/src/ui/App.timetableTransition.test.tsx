@@ -477,4 +477,61 @@ describe('App timetable status transitions', () => {
       }
     }
   });
+
+  it('removes the timeline slot and stops its active timer when deleting a placed ticket from the left pane', async () => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const dailyKey = 'rk_timetable_daily:/projects/demo/kanban:user:7';
+    localStorage.setItem(dailyKey, JSON.stringify({
+      version: 1,
+      date: today,
+      updatedAt: 50,
+      slots: {
+        '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 },
+        '20': { issueId: 20, startMinutes: 660, durationMinutes: 30 },
+      },
+      dailyLogs: { '10': { unrecordedSeconds: 60, recordedSeconds: 0, extensionCount: 0 } },
+      timer: { mode: 'focus', issueId: 10, returnIssueId: null, startedAt: Date.now() - 5000 },
+    }));
+    mockedPostJson.mockResolvedValueOnce({ ok: true, deleted_issue_ids: [10] });
+    await openTimetable();
+
+    const leftCard = screen.getByTestId('timetable-left-card-10');
+    fireEvent.click(within(leftCard).getByRole('button', { name: '削除 #10' }));
+
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem(dailyKey) || '{}');
+      expect(Object.keys(saved.slots ?? {})).toEqual(['20']);
+    });
+    const saved = JSON.parse(localStorage.getItem(dailyKey) || '{}');
+    expect(saved.timer).toEqual({ mode: 'idle', issueId: null, returnIssueId: null, startedAt: null });
+    expect(saved.dailyLogs).toEqual({ '10': { unrecordedSeconds: 60, recordedSeconds: 0, extensionCount: 0 } });
+  });
+
+  it('keeps the timeline slot and active timer intact when deleting a placed ticket fails with HTTP 403', async () => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const dailyKey = 'rk_timetable_daily:/projects/demo/kanban:user:7';
+    const startedAt = Date.now() - 5000;
+    localStorage.setItem(dailyKey, JSON.stringify({
+      version: 1,
+      date: today,
+      updatedAt: 50,
+      slots: { '10': { issueId: 10, startMinutes: 600, durationMinutes: 30 } },
+      dailyLogs: {},
+      timer: { mode: 'focus', issueId: 10, returnIssueId: null, startedAt },
+    }));
+    mockedPostJson.mockRejectedValueOnce(new HttpError(403, { ok: false, message: 'Delete denied' }));
+    await openTimetable();
+
+    const leftCard = screen.getByTestId('timetable-left-card-10');
+    fireEvent.click(within(leftCard).getByRole('button', { name: '削除 #10' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Delete denied')).toBeTruthy();
+    });
+    const saved = JSON.parse(localStorage.getItem(dailyKey) || '{}');
+    expect(Object.keys(saved.slots ?? {})).toEqual(['10']);
+    expect(saved.timer).toEqual({ mode: 'focus', issueId: 10, returnIssueId: null, startedAt });
+  });
 });

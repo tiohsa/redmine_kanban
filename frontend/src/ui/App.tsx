@@ -179,6 +179,31 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
       };
     }
   }, [colorTheme]);
+  const [timetableSettingsOpen, setTimetableSettingsOpen] = useState(false);
+  const currentUserId = data?.meta.current_user_id ?? initialCurrentUserId;
+  const timetableStatuses = useMemo<TimetableStatusOption[]>(
+    () => (data?.columns ?? []).map((column) => ({ id: column.id, name: column.name, isClosed: column.is_closed })),
+    [data?.columns],
+  );
+  const timetableSettings = useTimetableSettings({
+    dataUrl,
+    userId: currentUserId,
+    statuses: timetableStatuses,
+    open: timetableSettingsOpen,
+  });
+  const { timelineStartMinutes, timelineEndMinutes } = timetableSettings.settings;
+  const timetableTimelineRange = useMemo(
+    () => resolveTimelineRange({ timelineStartMinutes, timelineEndMinutes }),
+    [timelineStartMinutes, timelineEndMinutes],
+  );
+  const timetableDaily = useTimetableDailyState({
+    dataUrl,
+    userId: currentUserId,
+    today: dateAnchor,
+    snapMinutes: timetableSettings.settings.snapMinutes,
+    defaultSlotDurationMinutes: timetableSettings.settings.defaultSlotDurationMinutes,
+    timelineRange: timetableTimelineRange,
+  });
   const actions = useKanbanActions({
     baseUrl,
     boardQueryKey,
@@ -189,6 +214,7 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     setNotice,
     setError,
     setIframeTimeEntryOperation: dialogs.setIframeTimeEntryOperation,
+    onIssuesDeleted: timetableDaily.removeDeletedIssues,
   });
 
   const { boardState, filteredData, presentation, primaryFilteredData } = useBoardPresentation({
@@ -234,33 +260,8 @@ export function App({ dataUrl, initialCurrentUserId, initialLabels = {} }: Props
     : [];
   const [confirmHiddenStatusRemoval, setConfirmHiddenStatusRemoval] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'board' | 'timetable'>('board');
-  const [timetableSettingsOpen, setTimetableSettingsOpen] = useState(false);
   const [retryQueueOpen, setRetryQueueOpen] = useState(false);
   const viewsStorageKey = savedViewsKey(dataUrl, initialCurrentUserId);
-  const currentUserId = data?.meta.current_user_id ?? initialCurrentUserId;
-  const timetableStatuses = useMemo<TimetableStatusOption[]>(
-    () => (data?.columns ?? []).map((column) => ({ id: column.id, name: column.name, isClosed: column.is_closed })),
-    [data?.columns],
-  );
-  const timetableSettings = useTimetableSettings({
-    dataUrl,
-    userId: currentUserId,
-    statuses: timetableStatuses,
-    open: timetableSettingsOpen,
-  });
-  const { timelineStartMinutes, timelineEndMinutes } = timetableSettings.settings;
-  const timetableTimelineRange = useMemo(
-    () => resolveTimelineRange({ timelineStartMinutes, timelineEndMinutes }),
-    [timelineStartMinutes, timelineEndMinutes],
-  );
-  const timetableDaily = useTimetableDailyState({
-    dataUrl,
-    userId: currentUserId,
-    today: dateAnchor,
-    snapMinutes: timetableSettings.settings.snapMinutes,
-    defaultSlotDurationMinutes: timetableSettings.settings.defaultSlotDurationMinutes,
-    timelineRange: timetableTimelineRange,
-  });
   const timetableRetryQueue = useTimetableRetryQueue({
     dataUrl,
     userId: currentUserId,

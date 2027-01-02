@@ -26,6 +26,7 @@ export type BoardActionArgs = {
   setNotice: (value: string | null) => void;
   setError: (value: string | null) => void;
   onOpenTimeEntry: (issueId: number) => void;
+  onIssuesDeleted?: (issueIds: readonly number[]) => void;
 };
 
 type DeleteResponse = {
@@ -51,6 +52,7 @@ export function useBoardActions({
   setNotice,
   setError,
   onOpenTimeEntry,
+  onIssuesDeleted,
 }: BoardActionArgs) {
   const queryClient = useQueryClient();
   const snapshotReady = useCallback(() => getBoardFreshnessAuthority(queryClient, boardQueryKey).snapshotRefreshState === 'ready', [queryClient, boardQueryKey]);
@@ -283,6 +285,8 @@ export function useBoardActions({
         return;
       }
       deleted = true;
+      const deletedIds = Array.from(new Set([issueId, ...(response.deleted_issue_ids ?? [])]));
+      onIssuesDeleted?.(deletedIds);
       if (!mutationContext.token || !mutationContext.authority.isMutationDeferred(mutationContext.token)) reconcileMutationResult(response);
       setPendingDeleteIssue(undoIssue);
       // Deletion succeeded. A failed refetch is a board-loading problem, not a deletion failure;
@@ -298,7 +302,7 @@ export function useBoardActions({
       endIssueMutation(issueId);
       endBoardMutation(mutationContext);
     }
-  }, [beginBoardMutation, beginIssueMutation, data, endBoardMutation, endIssueMutation, reconcileMutationResult, scopedUrl, setError, snapshotReady]);
+  }, [beginBoardMutation, beginIssueMutation, data, endBoardMutation, endIssueMutation, onIssuesDeleted, reconcileMutationResult, scopedUrl, setError, snapshotReady]);
 
   const moveIssue = useCallback((issueId: number, statusId: number, assignedToId?: number | null, priorityId?: number | null) => {
     if (!data || !snapshotReady() || isIssueBusy(issueId)) return false;

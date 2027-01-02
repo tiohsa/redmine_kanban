@@ -326,6 +326,54 @@ export function removeSlot(
   };
 }
 
+export function removeDeletedIssues(
+  state: TimetableDailyState,
+  issueIds: Iterable<number>,
+  now: number,
+): TimetableDailyState {
+  const targetIds = new Set<number>();
+  for (const id of issueIds) {
+    if (isPositiveInt(id)) targetIds.add(id);
+  }
+  if (targetIds.size === 0) return state;
+
+  let changed = false;
+  const nextSlots = { ...state.slots };
+  for (const id of targetIds) {
+    const key = String(id);
+    if (key in nextSlots) {
+      delete nextSlots[key];
+      changed = true;
+    }
+  }
+
+  let nextExtra = state.extraIssueIds;
+  if (state.extraIssueIds && state.extraIssueIds.some((id) => targetIds.has(id))) {
+    nextExtra = state.extraIssueIds.filter((id) => !targetIds.has(id));
+    changed = true;
+  }
+
+  let nextTimer = state.timer;
+  if (state.timer.mode !== 'idle' && state.timer.issueId !== null && targetIds.has(state.timer.issueId)) {
+    nextTimer = { mode: 'idle', issueId: null, returnIssueId: null, startedAt: null };
+    changed = true;
+  } else if (state.timer.returnIssueId !== null && targetIds.has(state.timer.returnIssueId)) {
+    nextTimer = { ...state.timer, returnIssueId: null };
+    changed = true;
+  }
+
+  if (!changed) return state;
+
+  const { extraIssueIds: _ignoredExtra, ...rest } = state;
+  return {
+    ...rest,
+    updatedAt: now,
+    slots: nextSlots,
+    timer: nextTimer,
+    ...(nextExtra && nextExtra.length > 0 ? { extraIssueIds: nextExtra } : {}),
+  };
+}
+
 export function clearAllSlots(state: TimetableDailyState, now: number): TimetableDailyState {
   return {
     ...state,
